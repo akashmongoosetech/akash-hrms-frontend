@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import LocationMap from './LocationMap';
+import socket from '../../utils/socket';
 import {
   AttendanceLocation,
   AttendanceRecord,
@@ -511,6 +512,14 @@ export default function AttendanceVerificationModal({ isOpen, mode, onClose, onS
       toast.success(
         isPunchIn ? 'Punched in successfully. Have a great day!' : 'Punched out successfully.'
       );
+
+      // Emit tracking start/stop event for real-time synchronization
+      if (isPunchIn) {
+        socket.emit('tracking:start');
+      } else {
+        socket.emit('tracking:stop');
+      }
+
       onSuccess?.(result.attendance);
       onClose();
     } catch (err: any) {

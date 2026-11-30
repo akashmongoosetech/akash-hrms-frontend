@@ -47,7 +47,7 @@ const GeoFenceManager: React.FC = () => {
   const [map, setMap] = useState<google.maps.Map | null>(null);
   const [markerPosition, setMarkerPosition] = useState(defaultCenter);
 
-  const googleMapsKey = (import.meta as any).env.VITE_GOOGLE_MAPS_KEY || '';
+  const googleMapsKey = (import.meta as any).env.VITE_GOOGLE_MAPS_API_KEY || '';
   const { isLoaded, loadError } = useJsApiLoader({
     googleMapsApiKey: googleMapsKey,
     libraries: ['geometry']

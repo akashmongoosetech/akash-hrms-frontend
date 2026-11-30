@@ -19,7 +19,8 @@ import {
   getLocationStatus
 } from '../../utils/locationApi';
 import { useLocationTracker } from '../../components/tracking/LocationTracker';
-import { connectSocket, disconnectSocket, socket } from '../../utils/socket';
+import { connectSocket, disconnectSocket } from '../../utils/socket';
+import socket from '../../utils/socket';
 
 interface TrackingStats {
   label: string;
@@ -32,12 +33,13 @@ const TrackingPage: React.FC = () => {
   const { notify } = useToast();
   const [myLocation, setMyLocation] = useState<any>(null);
   const [locationStatus, setLocationStatus] = useState<any>(null);
+  const [isTracking, setIsTracking] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const {
     currentPosition,
-    isTracking,
+    isTracking: hookIsTracking,
     error: trackerError,
     permissionStatus,
     startTracking,
@@ -48,10 +50,31 @@ const TrackingPage: React.FC = () => {
   // Connect socket and join own room for presence
   useEffect(() => {
     connectSocket();
+    socket.emit('tracking:join');
+
+    // Listen for tracking start/stop events from attendance integration
+    const handleTrackingStart = () => {
+      setIsTracking(true);
+    };
+
+    const handleTrackingStop = () => {
+      setIsTracking(false);
+    };
+
+    socket.on('tracking:start', handleTrackingStart);
+    socket.on('tracking:stop', handleTrackingStop);
+
     return () => {
+      socket.off('tracking:start', handleTrackingStart);
+      socket.off('tracking:stop', handleTrackingStop);
       disconnectSocket();
     };
   }, []);
+
+  // Sync hook's isTracking with local state
+  useEffect(() => {
+    setIsTracking(hookIsTracking);
+  }, [hookIsTracking]);
 
   // Fetch my location on mount
   const fetchMyLocation = useCallback(async () => {
@@ -89,14 +112,12 @@ const TrackingPage: React.FC = () => {
   // Handle location updates from the tracker hook
   useEffect(() => {
     if (currentPosition) {
-      // Send location to backend (the hook does this automatically via sendLocation)
-      // But we can also update local state
       setMyLocation({
         ...myLocation,
         latitude: currentPosition.latitude,
         longitude: currentPosition.longitude,
         accuracy: currentPosition.accuracy,
-        timestamp: new Date().toISOString(),
+        timestamp: currentPosition.timestamp,
         isLatest: true
       });
     }
@@ -129,7 +150,7 @@ const TrackingPage: React.FC = () => {
     const date = new Date(timestamp);
     const now = new Date();
     const diff = Math.floor((now.getTime() - date.getTime()) / 1000);
-    
+
     if (diff < 60) return 'Just now';
     if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
     if (diff < 86400) return `${Math.floor(diff / 3600)} hours ago`;
@@ -179,8 +200,8 @@ const TrackingPage: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <Card className="p-5 rounded-xl shadow-soft">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-blue-50 flex items-center justify-center">
-              <MapPin size={24} className="text-blue-600" />
+            <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${isSharingLocation ? 'bg-green-50' : 'bg-blue-50'}`}>
+              <MapPin size={24} className={isSharingLocation ? 'text-green-600' : 'text-blue-600'} />
             </div>
             <div>
               <p className="text-sm font-medium text-gray-500 uppercase tracking-wider">
@@ -219,7 +240,7 @@ const TrackingPage: React.FC = () => {
                 Permission
               </p>
               <p className="text-lg font-bold text-gray-900">
-                {permissionStatus === 'granted' ? 'Granted' : 
+                {permissionStatus === 'granted' ? 'Granted' :
                  permissionStatus === 'denied' ? 'Denied' :
                  permissionStatus === 'prompt' ? 'Not Asked' : 'Unknown'}
               </p>
@@ -296,6 +317,19 @@ const TrackingPage: React.FC = () => {
             </div>
           </div>
         )}
+
+        {!isTracking && (
+          <div className="mt-4 p-3 rounded-lg bg-blue-50 border border-blue-200">
+            <div className="flex items-start gap-2">
+              <Info size={16} className="text-blue-600 mt-0.5" />
+              <div>
+                <p className="text-sm text-blue-700">
+                  Punching in will automatically start location tracking. Punching out will stop it.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
       </Card>
 
       {/* Current Location Details */}
@@ -350,9 +384,9 @@ const TrackingPage: React.FC = () => {
           <div className="space-y-3">
             <div className="flex items-center justify-between p-3 rounded-lg bg-gray-50">
               <span className="text-sm text-gray-500">Online Status</span>
-              <StatusBadge 
-                status={locationStatus.isOnline ? 'online' : 'offline'} 
-                size="sm" 
+              <StatusBadge
+                status={locationStatus.isOnline ? 'online' : 'offline'}
+                size="sm"
               />
             </div>
             {locationStatus.lastSeen && (
