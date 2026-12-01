@@ -19,6 +19,10 @@ export interface EmployeeLocation {
   accuracy: number;
   timestamp: string;
   isOnline: boolean;
+  isStale?: boolean;
+  trackingStatus?: string;
+  department?: string;
+  role?: string;
 }
 
 export interface LocationHistory {
