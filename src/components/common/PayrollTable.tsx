@@ -2,17 +2,8 @@
 import { formatDate, sortEmployeesAlphabetically } from '../../Common/Commonfunction';
 import { Eye, Printer } from "lucide-react";
 import PayrollViewModal from './modals/PayrollViewModal/PayrollViewModal';
-import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from '../ui/pagination';
-import { UniversalSkeleton, BaseSkeleton } from '../ui/skeleton';
-
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import DataTable from '@/components/common/DataTable';
+import type { DataTableColumn } from '@/components/common/DataTable';
 
 interface Employee {
   _id: string;
@@ -43,9 +34,6 @@ export default function PayrollTable() {
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
 
-  // Same approach as the Employees table: fetch the full roster once so the
-  // alphabetical order is global and server pages cannot overlap (the API sorts
-  // on createdAt, and many employees share the same timestamp).
   const employees = allEmployees.slice(
     (currentPage - 1) * itemsPerPage,
     currentPage * itemsPerPage
@@ -102,69 +90,98 @@ export default function PayrollTable() {
     }
   };
 
+  const columns: DataTableColumn<Employee>[] = [
+    {
+      key: '#',
+      header: '#',
+      accessor: '_id',
+      sortable: false,
+      searchable: false,
+      width: 50,
+      render: (_value, _row, index) => index + 1,
+    },
+    {
+      key: 'employee',
+      header: 'Employee',
+      accessor: '_id',
+      searchable: true,
+      render: (_value, row) => (
+        <div className="flex items-center space-x-3">
+          <div className="flex-shrink-0 h-10 w-10">
+            {row.photo ? (
+              <img className="h-10 w-10 rounded-full object-cover" src={row.photo} alt="Profile" />
+            ) : (
+              <div className="h-10 w-10 rounded-full bg-gray-300 flex items-center justify-center">
+                <span className="text-gray-600 font-medium text-sm">
+                  {row.firstName.charAt(0)}{row.lastName.charAt(0)}
+                </span>
+              </div>
+            )}
+          </div>
+          <div className="ml-4 min-w-0">
+            <div className="text-sm font-medium text-gray-900 truncate">
+              {row.firstName} {row.lastName}
+            </div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'joiningDate',
+      header: 'Joining Date',
+      accessor: 'joiningDate',
+      sortable: true,
+      type: 'date',
+    },
+    {
+      key: 'department',
+      header: 'Department',
+      accessor: 'department.name',
+      sortable: true,
+      searchable: true,
+    },
+    {
+      key: 'salary',
+      header: 'Monthly Salary',
+      accessor: 'salary',
+      sortable: true,
+      type: 'currency',
+      currencySymbol: '₹',
+    },
+    {
+      key: 'action',
+      header: 'Action',
+      type: 'actions',
+      sortable: false,
+      searchable: false,
+      width: 120,
+      render: (_value, row) => (
+        <div className="flex space-x-2">
+          <button
+            className="text-gray-600 hover:text-gray-900"
+            onClick={() => {
+              setSelectedEmployee(row);
+              setShowModal(true);
+            }}
+          >
+            <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7m-13.5-3a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+          </button>
+          <button className="text-blue-600 hover:text-blue-900">
+            <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2zm14-2v4c0 1.105-.895 2-2 2H5a2 2 0 01-2-2v-4c0-1.105.895-2 2-2h10a2 2 0 012 2z"></path></svg>
+          </button>
+        </div>
+      ),
+    },
+  ];
+
   if (loading) {
     return (
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
         <div className="flex justify-between items-center mb-6">
-          <BaseSkeleton className="h-6 w-40" />
+          <div className="h-6 w-40 animate-pulse rounded-md bg-gray-200" />
         </div>
         <div className="overflow-x-auto">
-          <Table className="min-w-full divide-y divide-gray-200">
-            <TableHeader className="bg-gray-50">
-              <TableRow>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-4" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-16" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-20" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-16" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-24" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-12" />
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody className="bg-white divide-y divide-gray-200">
-              {Array.from({ length: 10 }, (_, rowIndex) => (
-                <TableRow key={rowIndex} className="hover:bg-gray-50">
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    <BaseSkeleton className="h-5 w-8" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    <div className="flex items-center">
-                      <UniversalSkeleton type="avatar" size={40} />
-                      <div className="ml-4">
-                        <BaseSkeleton className="h-4 w-24" />
-                      </div>
-                    </div>
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <BaseSkeleton className="h-5 w-20" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <BaseSkeleton className="h-5 w-16" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <BaseSkeleton className="h-5 w-16" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                    <div className="flex space-x-2">
-                      <BaseSkeleton className="h-8 w-8 rounded" />
-                      <BaseSkeleton className="h-8 w-8 rounded" />
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <DataTable columns={columns} data={[]} loading skeletonRows={5} />
         </div>
       </div>
     );
@@ -179,75 +196,28 @@ export default function PayrollTable() {
       <div className="flex justify-between items-center mb-6">
         <h3 className="text-lg font-semibold text-gray-900">Employee Payroll</h3>
       </div>
-      <div className="overflow-x-auto">
-        <Table className="min-w-full divide-y divide-gray-200">
-          <TableHeader className="bg-gray-50">
-            <TableRow>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">#</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Employee</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Joining Date</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Department</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Monthly Salary</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Action</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody className="bg-white divide-y divide-gray-200">
-            {employees.map((employee, index) => (
-              <TableRow key={employee._id} className="hover:bg-gray-50">
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                  {(currentPage - 1) * itemsPerPage + index + 1}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                  <div className="flex items-center">
-                    <div className="flex-shrink-0 h-10 w-10">
-                      {employee.photo ? (
-                        <img className="h-10 w-10 rounded-full object-cover" src={employee.photo} alt="Profile" />
-                      ) : (
-                        <div className="h-10 w-10 rounded-full bg-gray-300 flex items-center justify-center">
-                          <span className="text-gray-600 font-medium text-sm">
-                            {employee.firstName.charAt(0)}{employee.lastName.charAt(0)}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                    <div className="ml-4">
-                      <div className="text-sm font-medium text-gray-900">
-                        {employee.firstName} {employee.lastName}
-                      </div>
-                    </div>
-                  </div>
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                  {employee.joiningDate && !isNaN(new Date(employee.joiningDate).getTime()) ? formatDate(employee.joiningDate) : '-'}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{employee.department?.name || '-'}</TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{employee.salary ? `â‚¹${employee.salary}` : '-'}</TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                  <div className="flex space-x-2">
-                    <button
-                      className="text-gray-600 hover:text-gray-900"
-                      onClick={() => {
-                        setSelectedEmployee(employee);
-                        setShowModal(true);
-                      }}
-                    >
-                      <Eye className="h-5 w-5" />
-                    </button>
-                    <button
-                      className="text-blue-600 hover:text-blue-900"
-                    >
-                      <Printer className="h-5 w-5" />
-                    </button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+
+      <DataTable
+        columns={columns}
+        data={allEmployees}
+        loading={false}
+        searchable
+        searchPlaceholder="Search employees..."
+        sortable
+        pagination
+        pageSize={10}
+        pageSizes={[5, 10, 25, 50, 100]}
+        selectable={false}
+        stickyHeader
+        striped
+        emptyTitle="No employees found"
+        emptyDescription="There are no employees to display."
+      />
+
       {allEmployees.length === 0 && (
         <div className="text-center py-8 text-gray-500">No employees found</div>
       )}
+
       <PayrollViewModal
         showModal={showModal}
         onClose={() => setShowModal(false)}
@@ -257,37 +227,6 @@ export default function PayrollTable() {
           setSelectedEmployee(updatedEmployee);
         }}
       />
-
-      {/* Pagination */}
-      {totalPages > 1 && (
-        <Pagination className="mt-6">
-          <PaginationContent>
-            <PaginationItem>
-              <PaginationPrevious
-                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                className={currentPage === 1 ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-              />
-            </PaginationItem>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-              <PaginationItem key={page}>
-                <PaginationLink
-                  onClick={() => setCurrentPage(page)}
-                  isActive={currentPage === page}
-                  className="cursor-pointer"
-                >
-                  {page}
-                </PaginationLink>
-              </PaginationItem>
-            ))}
-            <PaginationItem>
-              <PaginationNext
-                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                className={currentPage === totalPages ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-              />
-            </PaginationItem>
-          </PaginationContent>
-        </Pagination>
-      )}
     </div>
   );
 }

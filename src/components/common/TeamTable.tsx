@@ -4,7 +4,8 @@ import DeleteModal from '../../Common/DeleteModal';
 import { formatDate } from '../../Common/Commonfunction';
 import CreateTeamModal from './modals/CreateTeamModal';
 import ViewTeamModal from './modals/ViewTeamModal';
-import { UniversalSkeleton, BaseSkeleton } from '../ui/skeleton';
+import DataTable from '@/components/common/DataTable';
+import type { DataTableColumn } from '@/components/common/DataTable';
 
 interface Team {
   _id: string;
@@ -137,44 +138,140 @@ export default function TeamTable() {
     setDropdownOpen(dropdownOpen === teamId ? null : teamId);
   };
 
+  const columns: DataTableColumn<Team>[] = [
+    {
+      key: 'name',
+      header: 'Team Name',
+      accessor: 'name',
+      searchable: true,
+      render: (_value, row) => (
+        <div className="flex flex-col min-w-0">
+          <h4 className="text-lg font-semibold text-gray-900 truncate">{row.name}</h4>
+          <span className={`inline-block px-2 py-1 rounded-full text-xs font-medium mt-1 ${
+            row.status === 'Active' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
+          }`}>
+            {row.status}
+          </span>
+        </div>
+      ),
+    },
+    {
+      key: 'manager',
+      header: 'Manager',
+      accessor: 'manager',
+      searchable: true,
+      render: (_value, row) => (
+        <div className="text-sm text-gray-900">
+          {row.manager ? `${row.manager.firstName} ${row.manager.lastName}` : 'No Manager'}
+        </div>
+      ),
+    },
+    {
+      key: 'members',
+      header: 'Team Members',
+      accessor: 'teamMembers',
+      sortable: true,
+      type: 'number',
+      render: (_value, row) => (
+        <div className="text-sm font-medium text-gray-900">
+          {row.teamMembers.length} members
+        </div>
+      ),
+    },
+    {
+      key: 'project',
+      header: 'Project',
+      accessor: 'project',
+      searchable: true,
+      render: (_value, row) => (
+        <div className="text-sm text-gray-900">
+          {row.project?.name}
+          {row.project?.client && (
+            <span className="text-gray-500 ml-1">({row.project.client.name})</span>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'createdAt',
+      header: 'Created',
+      accessor: 'createdAt',
+      sortable: true,
+      type: 'date',
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      type: 'actions',
+      sortable: false,
+      searchable: false,
+      width: 120,
+      render: (_value, row) => (
+        <div className="relative">
+          <button
+            onClick={() => toggleDropdown(row._id)}
+            className="p-2 rounded-full hover:bg-gray-100 text-gray-600"
+          >
+            <MoreVertical className="h-5 w-5" />
+          </button>
+          {dropdownOpen === row._id && (
+            <div className="absolute right-0 mt-2 w-48 bg-white rounded-md shadow-lg z-10 border border-gray-200">
+              <div className="py-1">
+                <button
+                  onClick={() => openViewModal(row)}
+                  className="flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 w-full text-left"
+                >
+                  <Eye className="h-4 w-4 mr-2" />
+                  View
+                </button>
+                <button
+                  onClick={() => handleDelete(row._id)}
+                  className="flex items-center px-4 py-2 text-sm text-red-600 hover:bg-gray-100 w-full text-left"
+                >
+                  <Trash2 className="h-4 w-4 mr-2" />
+                  Delete
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      ),
+    },
+  ];
+
   if (loading) {
     return (
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
         <div className="flex justify-between items-center mb-6">
-          <BaseSkeleton className="h-6 w-20" />
-          <BaseSkeleton className="h-10 w-32" />
+          <div className="h-6 w-20 animate-pulse rounded-md bg-gray-200" />
+          <div className="h-10 w-32 animate-pulse rounded-md bg-gray-200" />
         </div>
-
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {Array.from({ length: 6 }, (_, index) => (
             <div key={index} className="bg-white border border-gray-200 rounded-lg p-6 hover:shadow-md transition-shadow">
               <div className="flex justify-between items-start mb-4">
                 <div>
-                  <BaseSkeleton className="h-6 w-32 mb-2" />
-                  <BaseSkeleton className="h-5 w-16" />
+                  <div className="h-6 w-32 mb-2 animate-pulse rounded-md bg-gray-200" />
+                  <div className="h-5 w-16 animate-pulse rounded-md bg-gray-200" />
                 </div>
-                <BaseSkeleton className="h-8 w-8 rounded-full" />
+                <div className="h-8 w-8 rounded-full animate-pulse bg-gray-200" />
               </div>
-
               <div className="space-y-3">
                 <div>
-                  <BaseSkeleton className="h-4 w-12 mb-1" />
-                  <BaseSkeleton className="h-4 w-24" />
+                  <div className="h-4 w-12 mb-1 animate-pulse rounded-md bg-gray-200" />
+                  <div className="h-4 w-24 animate-pulse rounded-md bg-gray-200" />
                 </div>
-
                 <div>
-                  <BaseSkeleton className="h-4 w-20 mb-1" />
-                  <BaseSkeleton className="h-4 w-16" />
+                  <div className="h-4 w-20 mb-1 animate-pulse rounded-md bg-gray-200" />
+                  <div className="h-4 w-16 animate-pulse rounded-md bg-gray-200" />
                 </div>
-
                 <div>
-                  <BaseSkeleton className="h-4 w-12 mb-1" />
-                  <BaseSkeleton className="h-4 w-28" />
+                  <div className="h-4 w-12 mb-1 animate-pulse rounded-md bg-gray-200" />
+                  <div className="h-4 w-28 animate-pulse rounded-md bg-gray-200" />
                 </div>
-
                 <div>
-                  <BaseSkeleton className="h-4 w-14 mb-1" />
-                  <BaseSkeleton className="h-4 w-20" />
+                  <div className="h-4 w-14 mb-1 animate-pulse rounded-md bg-gray-200" />
+                  <div className="h-4 w-20 animate-pulse rounded-md bg-gray-200" />
                 </div>
               </div>
             </div>
@@ -196,91 +293,31 @@ export default function TeamTable() {
           onClick={() => setShowCreateModal(true)}
           className="flex items-center space-x-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors"
         >
-          <Plus className="h-4 w-4" />
-          <span>Create Team</span>
+          <span className="flex items-center gap-1.5">
+            <Plus className="h-4 w-4" />
+            <span>Create Team</span>
+          </span>
         </button>
       </div>
 
-      {teams.length === 0 ? (
+      <DataTable
+        columns={columns}
+        data={teams}
+        loading={false}
+        searchable
+        searchPlaceholder="Search teams..."
+        sortable
+        pagination
+        pageSize={10}
+        pageSizes={[5, 10, 25, 50, 100]}
+        selectable={false}
+        stickyHeader
+        emptyTitle="No teams found"
+        emptyDescription="There are no teams to display."
+      />
+
+      {teams.length === 0 && (
         <div className="text-center py-8 text-gray-500">No teams found</div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {teams.map((team) => (
-            <div key={team._id} className="bg-white border border-gray-200 rounded-lg p-6 hover:shadow-md transition-shadow">
-              <div className="flex justify-between items-start mb-4">
-                <div>
-                  <h4 className="text-lg font-semibold text-gray-900">{team.name}</h4>
-                  <span className={`inline-block px-2 py-1 rounded-full text-xs font-medium mt-1 ${
-                    team.status === 'Active' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
-                  }`}>
-                    {team.status}
-                  </span>
-                </div>
-                <div className="relative">
-                  <button
-                    onClick={() => toggleDropdown(team._id)}
-                    className="p-2 rounded-full hover:bg-gray-100 text-gray-600"
-                  >
-                    <MoreVertical className="h-5 w-5" />
-                  </button>
-                  {dropdownOpen === team._id && (
-                    <div className="absolute right-0 mt-2 w-48 bg-white rounded-md shadow-lg z-10 border border-gray-200">
-                      <div className="py-1">
-                        <button
-                          onClick={() => openViewModal(team)}
-                          className="flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 w-full text-left"
-                        >
-                          <Eye className="h-4 w-4 mr-2" />
-                          View
-                        </button>
-                        <button
-                          onClick={() => handleDelete(team._id)}
-                          className="flex items-center px-4 py-2 text-sm text-red-600 hover:bg-gray-100 w-full text-left"
-                        >
-                          <Trash2 className="h-4 w-4 mr-2" />
-                          Delete
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                <div>
-                  <div className="text-sm text-gray-500">Manager</div>
-                  <div className="text-sm font-medium text-gray-900">
-                    {team.manager ? `${team.manager.firstName} ${team.manager.lastName}` : 'No Manager'}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="text-sm text-gray-500">Team Members</div>
-                  <div className="text-sm font-medium text-gray-900">
-                    {team.teamMembers.length} members
-                  </div>
-                </div>
-
-                <div>
-                  <div className="text-sm text-gray-500">Project</div>
-                  <div className="text-sm font-medium text-gray-900">
-                    {team.project?.name}
-                    {team.project?.client && (
-                      <span className="text-gray-500"> ({team.project.client.name})</span>
-                    )}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="text-sm text-gray-500">Created</div>
-                  <div className="text-sm text-gray-900">
-                    {formatDate(team.createdAt)}
-                  </div>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
       )}
 
       <CreateTeamModal

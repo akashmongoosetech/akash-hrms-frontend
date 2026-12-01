@@ -3,8 +3,9 @@ import { Edit, Trash2, UserPlus, Search, Loader, Grid, Table as TableIcon } from
 import DeleteModal from '../../Common/DeleteModal';
 import { formatDate } from '../../Common/Commonfunction';
 import toast from 'react-hot-toast';
-import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from '../ui/pagination';
-import { UniversalSkeleton, BaseSkeleton } from '../ui/skeleton';
+import DataTable from '@/components/common/DataTable';
+import type { DataTableColumn } from '@/components/common/DataTable';
+import { cn } from '@/lib/utils';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../ui/tabs';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -23,15 +24,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../ui/select';
-
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 
 interface Department {
   _id: string;
@@ -76,8 +68,6 @@ export default function DepartmentTable() {
     fetchHeadOptions();
   }, []);
 
-  // Populate the "Department Head" dropdown with every active user, regardless
-  // of role. Falls back to a free-text input if the list cannot be loaded.
   const fetchHeadOptions = async () => {
     setHeadOptionsLoading(true);
     setHeadOptionsFailed(false);
@@ -95,7 +85,6 @@ export default function DepartmentTable() {
         role: user.role || ''
       }));
       list.sort((a, b) => a.name.localeCompare(b.name));
-      // SelectItem values must be unique; the value is the person's name.
       const seen = new Set<string>();
       setHeadOptions(
         list.filter((option) => {
@@ -149,7 +138,6 @@ export default function DepartmentTable() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    // The head is a Radix Select, not a native required field, so validate it here.
     if (!formData.name.trim() || !formData.head.trim()) {
       toast.error(formData.name.trim() ? 'Please select a department head' : 'Department name is required');
       return;
@@ -225,8 +213,6 @@ export default function DepartmentTable() {
         setDeleteDepartmentId(null);
         fetchDepartments(currentPage);
       } else {
-        // The backend also refuses deletion when users are still assigned (e.g.
-        // someone was added after this page loaded). Surface its message.
         const error = await response.json().catch(() => ({}));
         toast.error(error.message || 'Failed to delete department');
         setShowDeleteModal(false);
@@ -245,63 +231,76 @@ export default function DepartmentTable() {
     setFormData({ name: '', head: '' });
   };
 
+  const columns: DataTableColumn<Department>[] = [
+    {
+      key: '#',
+      header: '#',
+      accessor: '_id',
+      sortable: false,
+      searchable: false,
+      width: 50,
+      render: (_value, _row, index) => (currentPage - 1) * itemsPerPage + index + 1,
+    },
+    {
+      key: 'name',
+      header: 'Department Name',
+      accessor: 'name',
+      sortable: true,
+      searchable: true,
+    },
+    {
+      key: 'head',
+      header: 'Department Head',
+      accessor: 'head',
+      sortable: true,
+      searchable: true,
+    },
+    {
+      key: 'totalAssociateEmployee',
+      header: 'Total Employee',
+      accessor: 'totalAssociateEmployee',
+      sortable: true,
+      type: 'number',
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      type: 'actions',
+      sortable: false,
+      searchable: false,
+      width: 120,
+      render: (_value, row) => (
+        <div className="flex space-x-2">
+          <button
+            onClick={() => handleEdit(row)}
+            className="text-blue-600 hover:text-blue-900"
+          >
+            <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleDelete(row)}
+            aria-label={`Delete department ${row.name}`}
+            title={row.totalAssociateEmployee > 0 ? 'Reassign its employees before deleting this department' : 'Delete department'}
+            className={`text-red-600 hover:text-red-900 ${row.totalAssociateEmployee > 0 ? 'opacity-60' : ''}`}
+          >
+            <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+          </button>
+        </div>
+      ),
+    },
+  ];
+
   if (loading) {
     return (
       <div className="space-y-6">
-        {/* Header Skeleton */}
         <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 w-full">
-          <BaseSkeleton className="h-8 w-56" />
-          <BaseSkeleton className="h-10 w-40" />
+          <div className="h-8 w-56 animate-pulse rounded-md bg-gray-200" />
+          <div className="h-10 w-40 animate-pulse rounded-md bg-gray-200" />
         </div>
-
-        {/* Table Skeleton */}
         <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
           <div className="overflow-x-auto">
-            <Table className="min-w-full divide-y divide-gray-200">
-              <TableHeader className="bg-gray-50">
-                <TableRow>
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-4" />
-                  </TableHead>
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-24" />
-                  </TableHead>
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-24" />
-                  </TableHead>
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-20" />
-                  </TableHead>
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-14" />
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody className="bg-white divide-y divide-gray-200">
-                {Array.from({ length: 10 }, (_, rowIndex) => (
-                  <TableRow key={rowIndex} className="hover:bg-gray-50">
-                    <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                      <BaseSkeleton className="h-5 w-8" />
-                    </TableCell>
-                    <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                      <BaseSkeleton className="h-5 w-32" />
-                    </TableCell>
-                    <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                      <BaseSkeleton className="h-5 w-28" />
-                    </TableCell>
-                    <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                      <BaseSkeleton className="h-5 w-20" />
-                    </TableCell>
-                    <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                      <div className="flex space-x-2">
-                        <BaseSkeleton className="h-8 w-8 rounded" />
-                        <BaseSkeleton className="h-8 w-8 rounded" />
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <DataTable columns={columns} data={[]} loading skeletonRows={5} />
           </div>
         </div>
       </div>
@@ -310,24 +309,21 @@ export default function DepartmentTable() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 w-full">
-        {/* Title */}
         <h2 className="text-lg sm:text-xl md:text-2xl font-bold text-gray-900 text-center sm:text-left">
           Department Management
         </h2>
-
-        {/* Button */}
         <button
           onClick={() => setShowAddModal(true)}
           className="bg-blue-600 text-white px-3 sm:px-4 py-2 rounded-lg hover:bg-blue-700 flex items-center justify-center space-x-2 w-full sm:w-auto"
         >
-          <UserPlus className="h-5 w-5" />
-          <span className="text-sm sm:text-base">Add Department</span>
+          <span className="flex items-center gap-1.5">
+            <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>
+            <span>Add Department</span>
+          </span>
         </button>
       </div>
 
-      {/* Tabs */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         <TabsList className="grid w-full grid-cols-2">
           <TabsTrigger value="table" className="flex items-center space-x-2">
@@ -341,120 +337,28 @@ export default function DepartmentTable() {
         </TabsList>
 
         <TabsContent value="table">
-          {/* Table */}
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
-        <div className="overflow-x-auto">
-          <Table className="min-w-full divide-y divide-gray-200">
-            <TableHeader className="bg-gray-50">
-              <TableRow>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  #
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Department Name
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Department Head
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Total Employee
-                </TableHead>
-                {/* <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Created Date
-                </TableHead> */}
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Actions
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody className="bg-white divide-y divide-gray-200">
-              {filteredDepartments.map((department, index) => (
-                <TableRow key={department._id} className="hover:bg-gray-50">
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    {(currentPage - 1) * itemsPerPage + index + 1}
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    {department.name}
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {department.head}
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {department.totalAssociateEmployee}
-                  </TableCell>
-                  {/* <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {formatDate(department.createdAt)}
-                  </TableCell> */}
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                    <div className="flex space-x-2">
-                      <button
-                        onClick={() => handleEdit(department)}
-                        className="text-blue-600 hover:text-blue-900"
-                      >
-                        <Edit className="h-5 w-5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(department)}
-                        aria-label={`Delete department ${department.name}`}
-                        title={
-                          department.totalAssociateEmployee > 0
-                            ? 'Reassign its employees before deleting this department'
-                            : 'Delete department'
-                        }
-                        className={`text-red-600 hover:text-red-900 ${department.totalAssociateEmployee > 0 ? 'opacity-60' : ''}`}
-                      >
-                        <Trash2 className="h-5 w-5" />
-                      </button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      </div>
-
-      {filteredDepartments.length === 0 && (
-        <div className="text-center py-12">
-          <p className="text-gray-500">No departments found matching your search.</p>
-        </div>
-      )}
-
-      {/* Pagination */}
-      {totalPages > 1 && (
-        <Pagination className="mt-6">
-          <PaginationContent>
-            <PaginationItem>
-              <PaginationPrevious
-                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                className={currentPage === 1 ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
+          <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
+            <div className="overflow-x-auto">
+              <DataTable
+                columns={columns}
+                data={departments}
+                loading={false}
+                searchable
+                searchPlaceholder="Search departments..."
+                sortable
+                pagination
+                pageSize={10}
+                pageSizes={[5, 10, 25, 50, 100]}
+                selectable={false}
+                stickyHeader
+                emptyTitle="No departments found matching your search."
+                emptyDescription="Try adjusting your search criteria to find what you are looking for."
               />
-            </PaginationItem>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-              <PaginationItem key={page}>
-                <PaginationLink
-                  onClick={() => setCurrentPage(page)}
-                  isActive={currentPage === page}
-                  className="cursor-pointer"
-                >
-                  {page}
-                </PaginationLink>
-              </PaginationItem>
-            ))}
-            <PaginationItem>
-              <PaginationNext
-                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                className={currentPage === totalPages ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-              />
-            </PaginationItem>
-          </PaginationContent>
-        </Pagination>
-      )}
+            </div>
+          </div>
         </TabsContent>
 
         <TabsContent value="grid">
-          {/* Grid View */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {filteredDepartments.map((department) => (
               <div key={department._id} className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 hover:shadow-md transition-shadow">
@@ -482,61 +386,76 @@ export default function DepartmentTable() {
                     </button>
                   </div>
                 </div>
-                <div className="space-y-2">
-                  <p className="text-sm text-gray-600">
-                    <span className="font-medium">Head:</span> {department.head}
-                  </p>
-                  <p className="text-sm text-gray-600">
-                    <span className="font-medium">Employees:</span> {department.totalAssociateEmployee}
-                  </p>
-                  <p className="text-sm text-gray-600">
-                    <span className="font-medium">Created:</span> {formatDate(department.createdAt)}
-                  </p>
+                <div className="space-y-3">
+                  <div>
+                    <p className="text-sm text-gray-600">
+                      <span className="font-medium">Head:</span> {department.head}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-gray-600">
+                      <span className="font-medium">Employees:</span> {department.totalAssociateEmployee}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-gray-600">
+                      <span className="font-medium">Created:</span> {formatDate(department.createdAt)}
+                    </p>
+                  </div>
                 </div>
               </div>
             ))}
-          </div>
 
-          {filteredDepartments.length === 0 && (
-            <div className="text-center py-12">
-              <p className="text-gray-500">No departments found matching your search.</p>
-            </div>
-          )}
+            {filteredDepartments.length === 0 && (
+              <div className="text-center py-12">
+                <p className="text-gray-500">No departments found matching your search.</p>
+              </div>
+            )}
 
-          {/* Pagination for Grid */}
-          {totalPages > 1 && (
-            <Pagination className="mt-6">
-              <PaginationContent>
-                <PaginationItem>
-                  <PaginationPrevious
+            {/* Pagination for Grid */}
+            {totalPages > 1 && (
+              <div className="mt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-border pt-4">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <span>{currentPage}</span>
+                  <span>/</span>
+                  <span className="font-medium text-foreground">{totalPages}</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
                     onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                    className={currentPage === 1 ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-                  />
-                </PaginationItem>
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-                  <PaginationItem key={page}>
-                    <PaginationLink
+                    disabled={currentPage === 1}
+                    className="h-8 w-8 flex items-center justify-center rounded-lg text-sm font-medium transition-colors text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                  >
+                    <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7"></path></svg>
+                  </button>
+                  {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => i + 1).map(page => (
+                    <button
+                      key={page}
                       onClick={() => setCurrentPage(page)}
-                      isActive={currentPage === page}
-                      className="cursor-pointer"
+                      className={cn(
+                        'h-8 w-8 flex items-center justify-center rounded-lg text-sm font-medium transition-colors',
+                        page === currentPage
+                          ? 'bg-primary text-primary-foreground shadow-sm'
+                          : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900',
+                      )}
                     >
                       {page}
-                    </PaginationLink>
-                  </PaginationItem>
-                ))}
-                <PaginationItem>
-                  <PaginationNext
+                    </button>
+                  ))}
+                  <button
                     onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                    className={currentPage === totalPages ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-                  />
-                </PaginationItem>
-              </PaginationContent>
-            </Pagination>
-          )}
+                    disabled={currentPage === totalPages || totalPages === 0}
+                    className="h-8 w-8 flex items-center justify-center rounded-lg text-sm font-medium transition-colors text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                  >
+                    <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7"></path></svg>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </TabsContent>
       </Tabs>
 
-      {/* Add/Edit Modal */}
       <Dialog
         open={showAddModal}
         onOpenChange={(open) => {

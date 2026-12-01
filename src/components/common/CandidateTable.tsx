@@ -1,27 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Eye, Download, CheckCircle, XCircle, Clock, RefreshCw } from 'lucide-react';
 import { formatDate } from '../../Common/Commonfunction';
-import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from '../ui/pagination';
-import { UniversalSkeleton, BaseSkeleton } from '../ui/skeleton';
 import { useToast } from '@/components/ui/toast';
-
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import DataTable from '@/components/common/DataTable';
+import type { DataTableColumn } from '@/components/common/DataTable';
 
 interface Candidate {
   _id: string;
@@ -103,7 +84,7 @@ export default function CandidateTable() {
       });
 
       if (response.ok) {
-        fetchCandidates(currentPage); // Refresh the list
+        fetchCandidates(currentPage);
       } else {
         setError('Failed to update candidate status');
       }
@@ -146,7 +127,7 @@ export default function CandidateTable() {
               description += `New Careers:\n${result.newCareers.map((c, i) => `${i + 1}. ${c.title}`).join('\n')}\n\n`;
             }
             if (result.updatedCareers.length > 0) {
-              description += `Updated Careers:\n${result.updatedCareers.map((c, i) => `${i + 1}. ${c.title}`).join('\n')}\n`;
+              description += `Updated Careers:\n${result.updatedCareers.map((c, i) => `${i + 1}. ${c.title}`).join('\n')}`;
             }
 
             notify({
@@ -163,7 +144,7 @@ export default function CandidateTable() {
           });
         }
 
-        fetchCandidates(currentPage); // Refresh the list
+        fetchCandidates(currentPage);
       } else {
         const errorData = await response.json().catch(() => ({}));
         const detail = errorData.error || errorData.message || 'Failed to sync career data';
@@ -188,97 +169,106 @@ export default function CandidateTable() {
   const getStatusIcon = (status: string) => {
     switch (status) {
       case 'approved':
-        return <CheckCircle className="h-5 w-5 text-green-500" />;
+        return 'approved';
       case 'rejected':
-        return <XCircle className="h-5 w-5 text-red-500" />;
+        return 'rejected';
       default:
-        return <Clock className="h-5 w-5 text-yellow-500" />;
+        return 'pending';
     }
   };
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'approved':
-        return 'bg-green-100 text-green-800';
-      case 'rejected':
-        return 'bg-red-100 text-red-800';
-      default:
-        return 'bg-yellow-100 text-yellow-800';
-    }
-  };
+  const columns: DataTableColumn<Candidate>[] = [
+    {
+      key: '#',
+      header: '#',
+      accessor: '_id',
+      sortable: false,
+      searchable: false,
+      width: 50,
+      render: (_value, _row, index) => index + 1,
+    },
+    {
+      key: 'name',
+      header: 'Name',
+      accessor: 'name',
+      searchable: true,
+    },
+    {
+      key: 'position',
+      header: 'Position',
+      accessor: 'position',
+      searchable: true,
+    },
+    {
+      key: 'expectedSalary',
+      header: 'Expected Salary',
+      accessor: 'expectedSalary',
+      sortable: true,
+      type: 'currency',
+      currencySymbol: '₹',
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      accessor: 'status',
+      searchable: true,
+      type: 'status',
+    },
+    {
+      key: 'createdAt',
+      header: 'Applied Date',
+      accessor: 'createdAt',
+      sortable: true,
+      type: 'date',
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      type: 'actions',
+      sortable: false,
+      searchable: false,
+      width: 140,
+      render: (_value, row) => (
+        <div className="flex space-x-2">
+          <button
+            onClick={() => setSelectedCandidate(row)}
+            className="text-gray-600 hover:text-gray-900"
+            title="View Details"
+          >
+            <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7m-13.5-3a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+          </button>
+          {row.status === 'pending' && (
+            <>
+              <button
+                onClick={() => updateCandidateStatus(row._id, 'approved')}
+                className="text-green-600 hover:text-green-900"
+                title="Approve"
+              >
+                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path></svg>
+              </button>
+              <button
+                onClick={() => updateCandidateStatus(row._id, 'rejected')}
+                className="text-red-600 hover:text-red-900"
+                title="Reject"
+              >
+                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+              </button>
+            </>
+          )}
+        </div>
+      ),
+    },
+  ];
 
   if (loading) {
     return (
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
         <div className="flex justify-between items-center mb-6">
-          <BaseSkeleton className="h-6 w-32" />
-          <BaseSkeleton className="h-10 w-48" />
+          <div className="h-6 w-32 animate-pulse rounded-md bg-gray-200" />
+          <div className="h-10 w-48 animate-pulse rounded-md bg-gray-200" />
         </div>
-
         <div className="overflow-x-auto">
-          <Table className="min-w-full divide-y divide-gray-200">
-            <TableHeader className="bg-gray-50">
-              <TableRow>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-4" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-8" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-16" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-24" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-12" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-20" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-14" />
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody className="bg-white divide-y divide-gray-200">
-              {Array.from({ length: 10 }, (_, rowIndex) => (
-                <TableRow key={rowIndex} className="hover:bg-gray-50">
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    <BaseSkeleton className="h-5 w-8" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    <BaseSkeleton className="h-4 w-24 mb-1" />
-                    <BaseSkeleton className="h-3 w-16 mb-1" />
-                    <BaseSkeleton className="h-3 w-32" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <BaseSkeleton className="h-5 w-20" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <BaseSkeleton className="h-5 w-16" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 relative">
-                    <div className="flex space-x-2">
-                      <BaseSkeleton className="h-5 w-5 rounded-full" />
-                      <BaseSkeleton className="h-5 w-16" />
-                    </div>
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <BaseSkeleton className="h-5 w-20" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 relative">
-                    <div className="flex space-x-2">
-                      <BaseSkeleton className="h-8 w-8 rounded" />
-                      <BaseSkeleton className="h-8 w-8 rounded" />
-                      <BaseSkeleton className="h-8 w-8 rounded" />
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <DataTable columns={columns} data={[]} loading skeletonRows={5} />
         </div>
       </div>
     );
@@ -296,7 +286,7 @@ export default function CandidateTable() {
           {syncSummary && (
             <div className="mt-2 p-3 rounded-lg bg-blue-50 border border-blue-200 text-sm">
               <div className="flex items-center space-x-2 mb-1">
-                <RefreshCw className="h-4 w-4 text-blue-600" />
+                <svg className="h-4 w-4 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
                 <span className="font-semibold text-blue-800">Last Sync Summary</span>
               </div>
               <div className="flex flex-wrap gap-4 text-xs">
@@ -314,123 +304,36 @@ export default function CandidateTable() {
         >
           {syncLoading ? (
             <>
-              <RefreshCw className="h-4 w-4 animate-spin" />
+              <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
               <span>Syncing...</span>
             </>
           ) : (
             <>
-              <RefreshCw className="h-4 w-4" />
+              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
               <span>Sync Career Data</span>
             </>
           )}
         </button>
       </div>
 
-      <div className="overflow-x-auto">
-        <Table className="min-w-full divide-y divide-gray-200">
-          <TableHeader className="bg-gray-50">
-            <TableRow>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">#</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Name</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Position</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Expected Salary</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Applied Date</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody className="bg-white divide-y divide-gray-200">
-            {candidates.map((candidate, index) => (
-              <TableRow key={candidate._id} className="hover:bg-gray-50">
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                  {(currentPage - 1) * 10 + index + 1}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                  {candidate.name} &nbsp; <span className='whitespace-nowrap text-sm text-gray-500'>{candidate.experience} years</span>
-                  <div className='whitespace-nowrap text-sm text-gray-500'>
-                    {candidate.email}
-                  </div>
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{candidate.position}</TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">₹{candidate.expectedSalary}</TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                  <div className="flex items-center space-x-2">
-                    {getStatusIcon(candidate.status)}
-                    <span className={`px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(candidate.status)}`}>
-                      {candidate.status}
-                    </span>
-                  </div>
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                  {formatDate(candidate.createdAt)}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 relative">
-                  <div className="flex space-x-2">
-                    <button
-                      onClick={() => setSelectedCandidate(candidate)}
-                      className="p-2 rounded hover:bg-gray-100 text-gray-600"
-                      title="View Details"
-                    >
-                      <Eye className="h-5 w-5" />
-                    </button>
-                    {candidate.status === 'pending' && (
-                      <>
-                        <button
-                          onClick={() => updateCandidateStatus(candidate._id, 'approved')}
-                          className="p-2 rounded hover:bg-gray-100 text-green-600"
-                          title="Approve"
-                        >
-                          <CheckCircle className="h-5 w-5" />
-                        </button>
-                        <button
-                          onClick={() => updateCandidateStatus(candidate._id, 'rejected')}
-                          className="p-2 rounded hover:bg-gray-100 text-red-600"
-                          title="Reject"
-                        >
-                          <XCircle className="h-5 w-5" />
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+      <DataTable
+        columns={columns}
+        data={candidates}
+        loading={false}
+        searchable
+        searchPlaceholder="Search candidates..."
+        sortable
+        pagination
+        pageSize={10}
+        pageSizes={[5, 10, 25, 50, 100]}
+        selectable={false}
+        stickyHeader
+        emptyTitle="No candidates found"
+        emptyDescription="There are no candidates to display."
+      />
 
       {candidates.length === 0 && (
         <div className="text-center py-8 text-gray-500">No candidates found</div>
-      )}
-
-      {totalPages > 1 && (
-        <Pagination>
-          <PaginationContent>
-            <PaginationItem>
-              <PaginationPrevious
-                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                className={currentPage === 1 ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-              />
-            </PaginationItem>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-              <PaginationItem key={page}>
-                <PaginationLink
-                  isActive={page === currentPage}
-                  onClick={() => setCurrentPage(page)}
-                  className="cursor-pointer"
-                >
-                  {page}
-                </PaginationLink>
-              </PaginationItem>
-            ))}
-            <PaginationItem>
-              <PaginationNext
-                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                className={currentPage === totalPages ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-              />
-            </PaginationItem>
-          </PaginationContent>
-        </Pagination>
       )}
 
       {/* Candidate Details Modal */}
@@ -479,8 +382,20 @@ export default function CandidateTable() {
                 <div>
                   <div className="text-gray-500 text-sm">Status</div>
                   <div className="text-gray-800 flex items-center space-x-2">
-                    {getStatusIcon(selectedCandidate.status)}
-                    <span className={`px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(selectedCandidate.status)}`}>
+                    {getStatusIcon(selectedCandidate.status) === 'approved' ? (
+                      <span className="h-5 w-5 text-green-500">
+                        <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path></svg>
+                      </span>
+                    ) : getStatusIcon(selectedCandidate.status) === 'rejected' ? (
+                      <span className="h-5 w-5 text-red-500">
+                        <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                      </span>
+                    ) : (
+                      <span className="h-5 w-5 text-yellow-500">
+                        <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                      </span>
+                    )}
+                    <span className={`px-2 py-1 rounded-full text-xs font-medium ${selectedCandidate.status === 'approved' ? 'bg-green-100 text-green-800' : selectedCandidate.status === 'rejected' ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800'}`}>
                       {selectedCandidate.status}
                     </span>
                   </div>
@@ -513,37 +428,37 @@ export default function CandidateTable() {
                   </div>
                 </div>
               )}
-            </div>
 
-            <div className="flex justify-end space-x-2 pt-4 border-t">
-              {selectedCandidate.status === 'pending' && (
-                <>
-                  <button
-                    onClick={() => {
-                      updateCandidateStatus(selectedCandidate._id, 'approved');
-                      setSelectedCandidate(null);
-                    }}
-                    className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm"
-                  >
-                    Approve
-                  </button>
-                  <button
-                    onClick={() => {
-                      updateCandidateStatus(selectedCandidate._id, 'rejected');
-                      setSelectedCandidate(null);
-                    }}
-                    className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 text-sm"
-                  >
-                    Reject
-                  </button>
-                </>
-              )}
-              <button
-                onClick={() => setSelectedCandidate(null)}
-                className="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 text-sm"
-              >
-                Close
-              </button>
+              <div className="flex justify-end space-x-2 pt-4 border-t">
+                {selectedCandidate.status === 'pending' && (
+                  <>
+                    <button
+                      onClick={() => {
+                        updateCandidateStatus(selectedCandidate._id, 'approved');
+                        setSelectedCandidate(null);
+                      }}
+                      className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      onClick={() => {
+                        updateCandidateStatus(selectedCandidate._id, 'rejected');
+                        setSelectedCandidate(null);
+                      }}
+                      className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 text-sm"
+                    >
+                      Reject
+                    </button>
+                  </>
+                )}
+                <button
+                  onClick={() => setSelectedCandidate(null)}
+                  className="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 text-sm"
+                >
+                  Close
+                </button>
+              </div>
             </div>
           </div>
         </div>

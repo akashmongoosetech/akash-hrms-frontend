@@ -4,18 +4,9 @@ import API from "../../utils/api";
 import LinkModal from "../../components/common/LinkModal";
 import DeleteModal from "../../Common/DeleteModal";
 import { formatDate } from "../../Common/Commonfunction";
-import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from '../../components/ui/pagination';
 import Icon from "../../components/common/Icon";
-import { UniversalSkeleton, BaseSkeleton } from '../../components/ui/skeleton';
-
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import DataTable from '@/components/common/DataTable';
+import type { DataTableColumn } from '@/components/common/DataTable';
 
 interface Link {
   _id: string;
@@ -243,185 +234,108 @@ export default function LinkPage() {
     return extToIcon[ext] || 'txt';
   };
 
-  const renderTable = () => {
-    const filteredLinks = links.filter(link => link.type === activeTab);
+  const filteredLinks = links.filter(link => link.type === activeTab);
 
-    return (
-      <div className="mt-6">
-        <div className="flex justify-between items-center mb-4">
-          <h3 className="text-lg font-semibold">{activeTab.charAt(0).toUpperCase() + activeTab.slice(1)} Links</h3>
+  const columns: DataTableColumn<Link>[] = [
+    {
+      key: '#',
+      header: '#',
+      accessor: '_id',
+      sortable: false,
+      searchable: false,
+      width: 50,
+      render: (_value, _row, index) => (currentPage - 1) * itemsPerPage + index + 1,
+    },
+    {
+      key: 'title',
+      header: 'Title',
+      accessor: 'title',
+      searchable: true,
+    },
+    {
+      key: 'url',
+      header: 'URL',
+      accessor: 'url',
+      searchable: true,
+      render: (_value, row) => (
+        <div className="text-sm text-gray-500">
+          {row.url ? (
+            <a
+              href={row.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-blue-600 hover:underline"
+              title={row.url}
+            >
+              {row.url.length > 35 ? row.url.slice(0, 35) + '..' : row.url}
+            </a>
+          ) : (
+            '-'
+          )}
+        </div>
+      ),
+    },
+    ...(activeTab === 'excel' || activeTab === 'codebase'
+      ? [
+          {
+            key: 'file',
+            header: 'File',
+            accessor: 'file',
+            render: (_value, row) => (
+              <div className="text-sm text-gray-500">
+                {row.file ? (
+                  <button onClick={() => handleFileDownload(row.file)} className="flex items-center space-x-2 text-blue-600 hover:underline">
+                    <Icon type={getIconType(row.file) as any} size={30} />
+                  </button>
+                ) : (
+                  '-'
+                )}
+              </div>
+            ),
+          },
+        ]
+      : []),
+    {
+      key: 'createdAt',
+      header: 'Created',
+      accessor: 'createdAt',
+      sortable: true,
+      type: 'date',
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      type: 'actions',
+      sortable: false,
+      searchable: false,
+      width: 120,
+      render: (_value, row) => (
+        <div className="flex space-x-2">
           <button
-            onClick={handleAdd}
-            className="bg-blue-500 text-white px-4 py-2 rounded hover:bg-blue-600 flex items-center"
+            onClick={() => handleView(row)}
+            className="text-blue-600 hover:text-blue-800"
+            title="View"
           >
-            <Plus size={16} className="mr-2" />
-            Add {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)}
+            <Eye size={16} />
+          </button>
+          <button
+            onClick={() => handleEdit(row)}
+            className="text-green-600 hover:text-green-800"
+            title="Edit"
+          >
+            <Edit size={16} />
+          </button>
+          <button
+            onClick={() => handleDelete(row)}
+            className="text-red-600 hover:text-red-800"
+            title="Delete"
+          >
+            <Trash2 size={16} />
           </button>
         </div>
-
-        {loading ? (
-          <div className="overflow-x-auto">
-            <Table className="min-w-full bg-white border border-gray-300">
-              <TableHeader>
-                <TableRow className="bg-gray-50">
-                  <TableHead className="px-4 py-2 border-b text-left">
-                    <BaseSkeleton className="h-4 w-4" />
-                  </TableHead>
-                  <TableHead className="px-4 py-2 border-b text-left">
-                    <BaseSkeleton className="h-4 w-12" />
-                  </TableHead>
-                  <TableHead className="px-4 py-2 border-b text-left">
-                    <BaseSkeleton className="h-4 w-8" />
-                  </TableHead>
-                  {(activeTab === 'excel' || activeTab === 'codebase') && (
-                    <>
-                      <TableHead className="px-4 py-2 border-b text-left">
-                        <BaseSkeleton className="h-4 w-8" />
-                      </TableHead>
-                    </>
-                  )}
-                  <TableHead className="px-4 py-2 border-b text-left">
-                    <BaseSkeleton className="h-4 w-12" />
-                  </TableHead>
-                  <TableHead className="px-4 py-2 border-b text-left">
-                    <BaseSkeleton className="h-4 w-14" />
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {Array.from({ length: 5 }, (_, index) => (
-                  <TableRow key={index} className="hover:bg-gray-50">
-                    <TableCell className="px-4 py-2 border-b text-sm font-medium text-gray-900">
-                      <BaseSkeleton className="h-5 w-8" />
-                    </TableCell>
-                    <TableCell className="px-4 py-2 border-b">
-                      <BaseSkeleton className="h-4 w-24" />
-                    </TableCell>
-                    <TableCell className="px-4 py-2 border-b">
-                      <BaseSkeleton className="h-4 w-32" />
-                    </TableCell>
-                    {(activeTab === 'excel' || activeTab === 'codebase') && (
-                      <>
-                        <TableCell className="px-4 py-2 border-b">
-                          <BaseSkeleton className="h-8 w-8 rounded" />
-                        </TableCell>
-                      </>
-                    )}
-                    <TableCell className="px-4 py-2 border-b">
-                      <BaseSkeleton className="h-4 w-16" />
-                    </TableCell>
-                    <TableCell className="px-4 py-2 border-b">
-                      <div className="flex space-x-2">
-                        <BaseSkeleton className="h-6 w-6 rounded" />
-                        <BaseSkeleton className="h-6 w-6 rounded" />
-                        <BaseSkeleton className="h-6 w-6 rounded" />
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        ) : filteredLinks.length === 0 ? (
-          <p className="text-gray-600">No {activeTab} links found.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <Table className="min-w-full bg-white border border-gray-300">
-              <TableHeader>
-                <TableRow className="bg-gray-50">
-                  <TableHead className="px-4 py-2 border-b text-left">#</TableHead>
-                  <TableHead className="px-4 py-2 border-b text-left">Title</TableHead>
-                  <TableHead className="px-4 py-2 border-b text-left">URL</TableHead>
-                  {(activeTab === 'excel' || activeTab === 'codebase') && (
-                    <>
-                      {/* <TableHead className="px-4 py-2 border-b text-left">Image</TableHead> */}
-                      <TableHead className="px-4 py-2 border-b text-left">File</TableHead>
-                    </>
-                  )}
-                  <TableHead className="px-4 py-2 border-b text-left">Created</TableHead>
-                  <TableHead className="px-4 py-2 border-b text-left">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredLinks.map((link, index) => (
-                  <TableRow key={link._id} className="hover:bg-gray-50">
-                    <TableCell className="px-4 py-2 border-b text-sm font-medium text-gray-900">
-                      {(currentPage - 1) * itemsPerPage + index + 1}
-                    </TableCell>
-                    <TableCell className="px-4 py-2 border-b">{link.title}</TableCell>
-                    <TableCell className="px-4 py-2 border-b">
-                      {link.url ? (
-                        <a
-                          href={link.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-blue-600 hover:underline"
-                          title={link.url} // shows full URL on hover
-                        >
-                          {link.url.length > 35
-                            ? link.url.slice(0, 35) + '..'
-                            : link.url}
-                        </a>
-                      ) : (
-                        '-'
-                      )}
-                    </TableCell>
-                    {(activeTab === 'excel' || activeTab === 'codebase') && (
-                      <>
-                        {/* <TableCell className="px-4 py-2 border-b">
-                          {link.image ? (
-                            <img src={link.image} alt={link.title} className="w-16 h-16 object-cover" />
-                          ) : (
-                            '-'
-                          )}
-                        </TableCell> */}
-                        <TableCell className="px-4 py-2 border-b">
-                            {link.file ? (
-                              <button onClick={() => handleFileDownload(link.file)} className="flex items-center space-x-2 text-blue-600 hover:underline">
-                                <Icon type={getIconType(link.file) as any} size={30} />
-                                {/* <span>Download</span> */}
-                              </button>
-                            ) : (
-                              '-'
-                            )}
-                          </TableCell>
-                      </>
-                    )}
-                    <TableCell className="px-4 py-2 border-b">{formatDate(link.createdAt)}</TableCell>
-                    <TableCell className="px-4 py-2 border-b">
-                      <div className="flex space-x-2">
-                        <button
-                          onClick={() => handleView(link)}
-                          className="text-blue-600 hover:text-blue-800"
-                          title="View"
-                        >
-                          <Eye size={16} />
-                        </button>
-                        <button
-                          onClick={() => handleEdit(link)}
-                          className="text-green-600 hover:text-green-800"
-                          title="Edit"
-                        >
-                          <Edit size={16} />
-                        </button>
-                        <button
-                          onClick={() => handleDelete(link)}
-                          className="text-red-600 hover:text-red-800"
-                          title="Delete"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        )}
-      </div>
-    );
-  };
+      ),
+    },
+  ];
 
   return (
     <div className="p-6">
@@ -447,7 +361,46 @@ export default function LinkPage() {
         </div>
       </div>
       <div>
-        {renderTable()}
+        <div className="mt-6">
+          <div className="flex justify-between items-center mb-4">
+            <h3 className="text-lg font-semibold">{activeTab.charAt(0).toUpperCase() + activeTab.slice(1)} Links</h3>
+            <button
+              onClick={handleAdd}
+              className="bg-blue-500 text-white px-4 py-2 rounded hover:bg-blue-600 flex items-center"
+            >
+              <Plus size={16} className="mr-2" />
+              Add {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)}
+            </button>
+          </div>
+
+          {loading ? (
+            <div className="overflow-x-auto">
+              <DataTable columns={columns} data={[]} loading skeletonRows={5} />
+            </div>
+          ) : filteredLinks.length === 0 ? (
+            <p className="text-gray-600">No {activeTab} links found.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <DataTable
+                columns={columns}
+                data={filteredLinks}
+                loading={false}
+                searchable
+                searchPlaceholder="Search links..."
+                sortable
+                pagination
+                pageSize={itemsPerPage}
+                pageSizes={[5, 10, 25, 50, 100]}
+                selectable={false}
+                stickyHeader
+                totalRecords={totalItems}
+                emptyTitle={`No ${activeTab} links found.`}
+                emptyDescription="Try adjusting your search criteria to find what you are looking for."
+              />
+            </div>
+          )}
+        </div>
+
         <LinkModal
           isOpen={modalOpen}
           onClose={() => setModalOpen(false)}
@@ -468,33 +421,40 @@ export default function LinkPage() {
 
         {/* Pagination */}
         {totalPages > 1 && (
-          <Pagination className="mt-6">
-            <PaginationContent>
-              <PaginationItem>
-                <PaginationPrevious
-                  onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                  className={currentPage === 1 ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-                />
-              </PaginationItem>
-              {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-                <PaginationItem key={page}>
-                  <PaginationLink
-                    onClick={() => setCurrentPage(page)}
-                    isActive={currentPage === page}
-                    className="cursor-pointer"
-                  >
-                    {page}
-                  </PaginationLink>
-                </PaginationItem>
+          <div className="mt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-border pt-4">
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <span>{currentPage}</span>
+              <span>/</span>
+              <span className="font-medium text-foreground">{totalPages}</span>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
+                disabled={currentPage === 1}
+                className="h-8 w-8 flex items-center justify-center rounded-lg text-sm font-medium transition-colors text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+              >
+                <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7"></path></svg>
+              </button>
+              {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => i + 1).map(page => (
+                <button
+                  key={page}
+                  onClick={() => setCurrentPage(page)}
+                  className={page === currentPage
+                    ? 'h-8 w-8 flex items-center justify-center rounded-lg text-sm font-medium transition-colors bg-primary text-primary-foreground shadow-sm'
+                    : 'h-8 w-8 flex items-center justify-center rounded-lg text-sm font-medium transition-colors text-gray-600 hover:bg-gray-100 hover:text-gray-900'}
+                >
+                  {page}
+                </button>
               ))}
-              <PaginationItem>
-                <PaginationNext
-                  onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                  className={currentPage === totalPages ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-                />
-              </PaginationItem>
-            </PaginationContent>
-          </Pagination>
+              <button
+                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
+                disabled={currentPage === totalPages || totalPages === 0}
+                className="h-8 w-8 flex items-center justify-center rounded-lg text-sm font-medium transition-colors text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+              >
+                <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7"></path></svg>
+              </button>
+            </div>
+          </div>
         )}
       </div>
     </div>

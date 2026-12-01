@@ -1,19 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { Eye, Edit, Trash2, Plus, CheckCircle, XCircle, Clock, User, Star } from 'lucide-react';
 import { formatDate } from '../../Common/Commonfunction';
-import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from '../ui/pagination';
-import { UniversalSkeleton, BaseSkeleton } from '../ui/skeleton';
-import DeleteModal from '../../Common/DeleteModal';
+import DataTable from '@/components/common/DataTable';
+import type { DataTableColumn } from '@/components/common/DataTable';
 import AppraisalModal from './AppraisalModal';
-
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import DeleteModal from '../../Common/DeleteModal';
 
 interface Employee {
   _id: string;
@@ -205,15 +195,15 @@ export default function AppraisalTable() {
   const getStatusIcon = (status: string) => {
     switch (status) {
       case 'Approved':
-        return <CheckCircle className="h-5 w-5 text-green-500" />;
+        return <svg className="h-5 w-5 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path></svg>;
       case 'Rejected':
-        return <XCircle className="h-5 w-5 text-red-500" />;
+        return <svg className="h-5 w-5 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>;
       case 'Under Review':
-        return <Clock className="h-5 w-5 text-blue-500" />;
+        return <svg className="h-5 w-5 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>;
       case 'Submitted':
-        return <Clock className="h-5 w-5 text-yellow-500" />;
+        return <svg className="h-5 w-5 text-yellow-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>;
       default:
-        return <Clock className="h-5 w-5 text-gray-500" />;
+        return <svg className="h-5 w-5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>;
     }
   };
 
@@ -237,78 +227,168 @@ export default function AppraisalTable() {
     setShowModal(true);
   };
 
+  const role = localStorage.getItem('role');
+
+  const columns: DataTableColumn<Appraisal>[] = [
+    {
+      key: '#',
+      header: '#',
+      accessor: '_id',
+      sortable: false,
+      searchable: false,
+      width: 50,
+      render: (_value, _row, index) => (currentPage - 1) * 10 + index + 1,
+    },
+    {
+      key: 'employee',
+      header: 'Employee',
+      accessor: 'employee',
+      searchable: true,
+      render: (_value, row) => (
+        <div className="flex items-center space-x-3">
+          {row.employee.photo ? (
+            <img
+              src={row.employee.photo.startsWith('http') ? row.employee.photo : `${(import.meta as any).env.VITE_API_URL || 'http://localhost:5000'}/api/uploads/${row.employee.photo}`}
+              alt={row.employee.firstName}
+              className="h-8 w-8 rounded-full object-cover"
+            />
+          ) : (
+            <svg className="h-8 w-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>
+          )}
+          <div>
+            <div className="text-sm font-medium text-gray-900">
+              {row.employee.firstName} {row.employee.lastName}
+            </div>
+            <div className="text-sm text-gray-500">{row.employee.email}</div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'reviewer',
+      header: 'Reviewer',
+      accessor: 'reviewer',
+      searchable: true,
+      render: (_value, row) => (
+        <div className="text-sm text-gray-500">
+          {row.reviewer.firstName} {row.reviewer.lastName}
+        </div>
+      ),
+    },
+    {
+      key: 'period',
+      header: 'Period',
+      accessor: 'period',
+      sortable: true,
+      render: (_value, row) => (
+        <div className="text-sm text-gray-500">
+          {formatDate(row.period.startDate)} - {formatDate(row.period.endDate)}
+        </div>
+      ),
+    },
+    {
+      key: 'rating',
+      header: 'Rating',
+      accessor: 'overallRating',
+      sortable: true,
+      type: 'number',
+      render: (_value, row) => (
+        <div className="flex items-center space-x-1">
+          <svg className="h-4 w-4 text-yellow-500 fill-current" fill="currentColor" viewBox="0 0 24 24"><path d="M12 .587l3.668 7.568 8.332 1.151-6.064 5.828 1.48 8.279-7.416-3.967-7.416 3.967 1.48-8.279-6.064-5.828 8.332-1.151z"></path></svg>
+          <span>{row.overallRating}/5</span>
+        </div>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      accessor: 'status',
+      searchable: true,
+      type: 'status',
+      render: (_value, row) => (
+        <div className="flex items-center space-x-2">
+          {getStatusIcon(row.status)}
+          <span className={`px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(row.status)}`}>
+            {row.status}
+          </span>
+        </div>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      type: 'actions',
+      sortable: false,
+      searchable: false,
+      width: 200,
+      render: (_value, row) => (
+        <div className="flex space-x-2">
+          <button
+            onClick={() => setSelectedAppraisal(row)}
+            className="p-2 rounded hover:bg-gray-100 text-gray-600"
+            title="View Details"
+          >
+            <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7m-13.5-3a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+          </button>
+          {(row.status === 'Draft' || role === 'Admin' || role === 'SuperAdmin') && (
+            <button
+              onClick={() => openModal(row)}
+              className="p-2 rounded hover:bg-gray-100 text-blue-600"
+              title="Edit"
+            >
+              <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+            </button>
+          )}
+          {row.status === 'Draft' && (
+            <button
+              onClick={() => handleSubmitForReview(row._id)}
+              className="p-2 rounded hover:bg-gray-100 text-green-600"
+              title="Submit for Review"
+            >
+              <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path></svg>
+            </button>
+          )}
+          {row.status === 'Submitted' && role !== 'Employee' && (
+            <>
+              <button
+                onClick={() => handleReview(row._id, 'Approved')}
+                className="p-2 rounded hover:bg-gray-100 text-green-600"
+                title="Approve"
+              >
+                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path></svg>
+              </button>
+              <button
+                onClick={() => handleReview(row._id, 'Rejected')}
+                className="p-2 rounded hover:bg-gray-100 text-red-600"
+                title="Reject"
+              >
+                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+              </button>
+            </>
+          )}
+          {(row.status === 'Draft' || row.status === 'Submitted' || role === 'Admin' || role === 'SuperAdmin') && (
+            <button
+              onClick={() => handleDelete(row._id)}
+              className="p-2 rounded hover:bg-gray-100 text-red-600"
+              title="Delete"
+            >
+              <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+            </button>
+          )}
+        </div>
+      ),
+    },
+  ];
+
   if (loading) {
     return (
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
         <div className="flex justify-between items-center mb-6">
-          <BaseSkeleton className="h-6 w-32" />
-          <BaseSkeleton className="h-10 w-48" />
+          <div className="h-6 w-32 animate-pulse rounded-md bg-gray-200" />
+          <div className="h-10 w-48 animate-pulse rounded-md bg-gray-200" />
         </div>
-
         <div className="overflow-x-auto">
-          <Table className="min-w-full divide-y divide-gray-200">
-            <TableHeader className="bg-gray-50">
-              <TableRow>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-4" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-8" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-16" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-24" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-12" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-20" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-14" />
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody className="bg-white divide-y divide-gray-200">
-              {Array.from({ length: 10 }, (_, rowIndex) => (
-                <TableRow key={rowIndex} className="hover:bg-gray-50">
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    <BaseSkeleton className="h-5 w-8" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    <BaseSkeleton className="h-4 w-24 mb-1" />
-                    <BaseSkeleton className="h-3 w-16 mb-1" />
-                    <BaseSkeleton className="h-3 w-32" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <BaseSkeleton className="h-5 w-20" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <BaseSkeleton className="h-5 w-16" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <div className="flex items-center space-x-2">
-                      <BaseSkeleton className="h-5 w-5 rounded-full" />
-                      <BaseSkeleton className="h-5 w-16" />
-                    </div>
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <BaseSkeleton className="h-5 w-20" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 relative">
-                    <div className="flex space-x-2">
-                      <BaseSkeleton className="h-8 w-8 rounded" />
-                      <BaseSkeleton className="h-8 w-8 rounded" />
-                      <BaseSkeleton className="h-8 w-8 rounded" />
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <DataTable columns={columns} data={[]} loading skeletonRows={5} />
         </div>
       </div>
     );
@@ -326,163 +406,34 @@ export default function AppraisalTable() {
           onClick={() => openModal()}
           className="flex items-center space-x-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors"
         >
-          <Plus className="h-4 w-4" />
-          <span>Add Appraisal</span>
+          <span className="flex items-center gap-1.5">
+            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4"></path></svg>
+            <span>Add Appraisal</span>
+          </span>
         </button>
       </div>
 
       <div className="overflow-x-auto">
-        <Table className="min-w-full divide-y divide-gray-200">
-          <TableHeader className="bg-gray-50">
-            <TableRow>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">#</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Employee</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Reviewer</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Period</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Rating</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody className="bg-white divide-y divide-gray-200">
-            {appraisals.map((appraisal, index) => (
-              <TableRow key={appraisal._id} className="hover:bg-gray-50">
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                  {(currentPage - 1) * 10 + index + 1}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                  <div className="flex items-center space-x-3">
-                    {appraisal.employee.photo ? (
-                      <img
-                        src={appraisal.employee.photo.startsWith('http') ? appraisal.employee.photo : `${(import.meta as any).env.VITE_API_URL || 'http://localhost:5000'}/api/uploads/${appraisal.employee.photo}`}
-                        alt={appraisal.employee.firstName}
-                        className="h-8 w-8 rounded-full object-cover"
-                      />
-                    ) : (
-                      <User className="h-8 w-8 text-gray-400" />
-                    )}
-                    <div>
-                      {appraisal.employee.firstName} {appraisal.employee.lastName}
-                      <div className="text-sm text-gray-500">{appraisal.employee.email}</div>
-                    </div>
-                  </div>
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                  {appraisal.reviewer.firstName} {appraisal.reviewer.lastName}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                  {formatDate(appraisal.period.startDate)} - {formatDate(appraisal.period.endDate)}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                  <div className="flex items-center space-x-1">
-                    <Star className="h-4 w-4 text-yellow-500 fill-current" />
-                    <span>{appraisal.overallRating}/5</span>
-                  </div>
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                  <div className="flex items-center space-x-2">
-                    {getStatusIcon(appraisal.status)}
-                    <span className={`px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(appraisal.status)}`}>
-                      {appraisal.status}
-                    </span>
-                  </div>
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 relative">
-                  <div className="flex space-x-2">
-                    <button
-                      onClick={() => setSelectedAppraisal(appraisal)}
-                      className="p-2 rounded hover:bg-gray-100 text-gray-600"
-                      title="View Details"
-                    >
-                      <Eye className="h-5 w-5" />
-                    </button>
-                    {(appraisal.status === 'Draft' || localStorage.getItem('role') === 'Admin' || localStorage.getItem('role') === 'SuperAdmin') && (
-                      <button
-                        onClick={() => openModal(appraisal)}
-                        className="p-2 rounded hover:bg-gray-100 text-blue-600"
-                        title="Edit"
-                      >
-                        <Edit className="h-5 w-5" />
-                      </button>
-                    )}
-                    {appraisal.status === 'Draft' && (
-                      <button
-                        onClick={() => handleSubmitForReview(appraisal._id)}
-                        className="p-2 rounded hover:bg-gray-100 text-green-600"
-                        title="Submit for Review"
-                      >
-                        <CheckCircle className="h-5 w-5" />
-                      </button>
-                    )}
-                    {appraisal.status === 'Submitted' && localStorage.getItem('role') !== 'Employee' && (
-                      <>
-                        <button
-                          onClick={() => handleReview(appraisal._id, 'Approved')}
-                          className="p-2 rounded hover:bg-gray-100 text-green-600"
-                          title="Approve"
-                        >
-                          <CheckCircle className="h-5 w-5" />
-                        </button>
-                        <button
-                          onClick={() => handleReview(appraisal._id, 'Rejected')}
-                          className="p-2 rounded hover:bg-gray-100 text-red-600"
-                          title="Reject"
-                        >
-                          <XCircle className="h-5 w-5" />
-                        </button>
-                      </>
-                    )}
-                    {(appraisal.status === 'Draft' || appraisal.status === 'Submitted' || localStorage.getItem('role') === 'Admin' || localStorage.getItem('role') === 'SuperAdmin') && (
-                      <button
-                        onClick={() => handleDelete(appraisal._id)}
-                        className="p-2 rounded hover:bg-gray-100 text-red-600"
-                        title="Delete"
-                      >
-                        <Trash2 className="h-5 w-5" />
-                      </button>
-                    )}
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <DataTable
+          columns={columns}
+          data={appraisals}
+          loading={false}
+          searchable
+          searchPlaceholder="Search appraisals..."
+          sortable
+          pagination
+          pageSize={10}
+          pageSizes={[5, 10, 25, 50, 100]}
+          selectable={false}
+          stickyHeader
+          emptyTitle="No appraisals found"
+          emptyDescription="There are no appraisals to display."
+        />
       </div>
 
       {appraisals.length === 0 && (
         <div className="text-center py-8 text-gray-500">No appraisals found</div>
       )}
-
-      {totalPages > 1 && (
-        <Pagination>
-          <PaginationContent>
-            <PaginationItem>
-              <PaginationPrevious
-                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                className={currentPage === 1 ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-              />
-            </PaginationItem>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-              <PaginationItem key={page}>
-                <PaginationLink
-                  isActive={page === currentPage}
-                  onClick={() => setCurrentPage(page)}
-                  className="cursor-pointer"
-                >
-                  {page}
-                </PaginationLink>
-              </PaginationItem>
-            ))}
-            <PaginationItem>
-              <PaginationNext
-                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                className={currentPage === totalPages ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-              />
-            </PaginationItem>
-          </PaginationContent>
-        </Pagination>
-      )}
-
 
       <AppraisalModal
         isOpen={showModal}

@@ -1,24 +1,15 @@
 import React, { useState, useEffect } from 'react';
-import { Edit, Trash2, Plus, Check, X, Eye } from 'lucide-react';
+import { Edit, Trash2, Plus, Eye } from 'lucide-react';
 import DeleteModal from '../../Common/DeleteModal';
-import { formatDate, sortEmployeesAlphabetically } from '../../Common/Commonfunction';
+import { formatDate } from '../../Common/Commonfunction';
 import RequestLeaveModal from './modals/RequestLeaveModal/RequestLeaveModal';
 import UpdateStatusModal from './modals/UpdateStatusModal/UpdateStatusModal';
 import ViewLeaveModal from './modals/ViewLeaveModal/ViewLeaveModal';
 import EditLeaveModal from './modals/EditLeaveModal/EditLeaveModal';
 import socket from '../../utils/socket';
 import toast from 'react-hot-toast';
-import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from '../ui/pagination';
-import { UniversalSkeleton, BaseSkeleton } from '../ui/skeleton';
-
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import DataTable from '@/components/common/DataTable';
+import type { DataTableColumn } from '@/components/common/DataTable';
 
 interface Leave {
   _id: string;
@@ -91,7 +82,6 @@ export default function LeaveTable() {
     fetchLeaves(currentPage);
     fetchCurrentUser();
 
-    // Socket listeners for real-time updates
     socket.on('leave-created', (newLeave) => {
       setLeaves(prev => [newLeave, ...prev]);
     });
@@ -361,82 +351,153 @@ export default function LeaveTable() {
     setShowEditModal(true);
   };
 
+  const columns: DataTableColumn<Leave>[] = [
+    {
+      key: '#',
+      header: '#',
+      accessor: '_id',
+      sortable: false,
+      searchable: false,
+      width: 50,
+      render: (_value, _row, index) => (currentPage - 1) * itemsPerPage + index + 1,
+    },
+    {
+      key: 'employee',
+      header: 'Employee',
+      accessor: 'employee',
+      searchable: true,
+      render: (_value, row) => (
+        <div className="text-sm font-medium text-gray-900">
+          {row.employee.firstName} {row.employee.lastName}
+        </div>
+      ),
+    },
+    {
+      key: 'startDate',
+      header: 'Start Date',
+      accessor: 'startDate',
+      sortable: true,
+      type: 'date',
+    },
+    {
+      key: 'endDate',
+      header: 'End Date',
+      accessor: 'endDate',
+      sortable: true,
+      type: 'date',
+    },
+    {
+      key: 'reason',
+      header: 'Reason',
+      accessor: 'reason',
+      searchable: true,
+      render: (_value, row) => (
+        <div className="text-sm text-gray-500">
+          {row.reason.split(" ").length > 6
+            ? `${row.reason.split(" ").slice(0, 6).join(" ")}...`
+            : row.reason}
+        </div>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      accessor: 'status',
+      searchable: true,
+      type: 'status',
+      render: (_value, row) => {
+        const isManagerOrAdmin = currentUser && (currentUser.role === 'Admin' || currentUser.role === 'SuperAdmin' || currentUser.role === 'Manager');
+        if (isManagerOrAdmin && editingStatusId === row._id) {
+          return (
+            <select
+              value={row.status}
+              onChange={(e) => handleStatusChange(row._id, e.target.value as 'Pending' | 'Approved' | 'Rejected')}
+              onBlur={() => setEditingStatusId(null)}
+              className="px-2 py-1 rounded text-xs font-medium border border-gray-300 focus:ring-blue-500 focus:border-blue-500"
+              autoFocus
+            >
+              <option value="Pending">Pending</option>
+              <option value="Approved">Approved</option>
+              <option value="Rejected">Rejected</option>
+            </select>
+          );
+        }
+        if (isManagerOrAdmin) {
+          return (
+            <span
+              className={`px-2 py-1 rounded-full text-xs font-medium cursor-pointer ${row.status === 'Approved' ? 'bg-green-100 text-green-800' :
+                row.status === 'Rejected' ? 'bg-red-100 text-red-800' :
+                  'bg-yellow-100 text-yellow-800'}`}
+              onClick={() => setEditingStatusId(row._id)}
+            >
+              {row.status}
+            </span>
+          );
+        }
+        return (
+          <span className={`px-2 py-1 rounded-full text-xs font-medium ${row.status === 'Approved' ? 'bg-green-100 text-green-800' :
+            row.status === 'Rejected' ? 'bg-red-100 text-red-800' :
+              'bg-yellow-100 text-yellow-800'}`}>
+            {row.status}
+          </span>
+        );
+      },
+    },
+    {
+      key: 'createdAt',
+      header: 'Applied Date',
+      accessor: 'createdAt',
+      sortable: true,
+      type: 'date',
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      type: 'actions',
+      sortable: false,
+      searchable: false,
+      width: 120,
+      render: (_value, row) => (
+        <div className="flex space-x-2">
+          <button
+            onClick={() => openViewModal(row)}
+            className="p-2 rounded hover:bg-gray-100 text-blue-600"
+            title="View"
+          >
+            <Eye className="h-5 w-5" />
+          </button>
+          {currentUser && (currentUser.role === 'Admin' || currentUser.role === 'SuperAdmin') && (
+            <button
+              onClick={() => openEditModal(row)}
+              className="p-2 rounded hover:bg-gray-100 text-purple-600"
+              title="Edit"
+            >
+              <Edit className="h-5 w-5" />
+            </button>
+          )}
+          {currentUser && currentUser.role === 'SuperAdmin' && (
+            <button
+              onClick={() => handleDelete(row._id)}
+              className="p-2 rounded hover:bg-gray-100 text-red-600"
+              title="Delete"
+            >
+              <Trash2 className="h-5 w-5" />
+            </button>
+          )}
+        </div>
+      ),
+    },
+  ];
+
   if (loading) {
     return (
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
         <div className="flex justify-between items-center mb-6">
-          <BaseSkeleton className="h-6 w-40" />
-          <BaseSkeleton className="h-10 w-32" />
+          <div className="h-6 w-40 animate-pulse rounded-md bg-gray-200" />
+          <div className="h-10 w-32 animate-pulse rounded-md bg-gray-200" />
         </div>
         <div className="overflow-x-auto">
-          <Table className="min-w-full divide-y divide-gray-200">
-            <TableHeader className="bg-gray-50">
-              <TableRow>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-4" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-16" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-20" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-16" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-12" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-12" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-20" />
-                </TableHead>
-                {role !== 'Employee' && (
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-14" />
-                  </TableHead>
-                )}
-              </TableRow>
-            </TableHeader>
-            <TableBody className="bg-white divide-y divide-gray-200">
-              {Array.from({ length: 10 }, (_, rowIndex) => (
-                <TableRow key={rowIndex} className="hover:bg-gray-50">
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    <BaseSkeleton className="h-5 w-8" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    <BaseSkeleton className="h-5 w-24" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <BaseSkeleton className="h-5 w-16" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <BaseSkeleton className="h-5 w-16" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 text-sm text-gray-500">
-                    <BaseSkeleton className="h-4 w-32" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <BaseSkeleton className="h-5 w-16" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <BaseSkeleton className="h-5 w-20" />
-                  </TableCell>
-                  {role !== 'Employee' && (
-                    <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 relative">
-                      <div className="flex space-x-2">
-                        <BaseSkeleton className="h-8 w-8 rounded" />
-                        <BaseSkeleton className="h-8 w-8 rounded" />
-                        <BaseSkeleton className="h-8 w-8 rounded" />
-                      </div>
-                    </TableCell>
-                  )}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <DataTable columns={columns} data={[]} loading skeletonRows={5} />
         </div>
       </div>
     );
@@ -455,8 +516,10 @@ export default function LeaveTable() {
             onClick={() => setShowRequestModal(true)}
             className="flex items-center space-x-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors"
           >
-            <Plus className="h-4 w-4" />
-            <span>Request Leave</span>
+            <span className="flex items-center gap-1.5">
+              <Plus className="h-4 w-4" />
+              <span>Request Leave</span>
+            </span>
           </button>
         )}
       </div>
@@ -512,146 +575,61 @@ export default function LeaveTable() {
         </div>
       </div>
       <div className="overflow-x-auto">
-        <Table className="min-w-full divide-y divide-gray-200">
-          <TableHeader className="bg-gray-50">
-            <TableRow>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">#</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Employee</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Start Date</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">End Date</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Reason</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Applied Date</TableHead>
-              {role !== 'Employee' && (
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</TableHead>
-              )}
-            </TableRow>
-          </TableHeader>
-          <TableBody className="bg-white divide-y divide-gray-200">
-            {leaves.filter(leave => leave.employee).map((leave, index) => (
-              <TableRow key={leave._id} className="hover:bg-gray-50">
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                  {(currentPage - 1) * itemsPerPage + index + 1}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                  {leave.employee.firstName} {leave.employee.lastName}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                  {formatDate(leave.startDate)}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                  {formatDate(leave.endDate)}
-                </TableCell>
-                <TableCell className="px-6 py-4 text-sm text-gray-500">
-                  {leave.reason.split(" ").length > 6
-                    ? `${leave.reason.split(" ").slice(0, 6).join(" ")}...`
-                    : leave.reason}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                  {currentUser && (currentUser.role === 'Admin' || currentUser.role === 'SuperAdmin' || currentUser.role === 'Manager') ? (
-                    editingStatusId === leave._id ? (
-                      <select
-                        value={leave.status}
-                        onChange={(e) => handleStatusChange(leave._id, e.target.value as 'Pending' | 'Approved' | 'Rejected')}
-                        onBlur={() => setEditingStatusId(null)}
-                        className="px-2 py-1 rounded text-xs font-medium border border-gray-300 focus:ring-blue-500 focus:border-blue-500"
-                        autoFocus
-                      >
-                        <option value="Pending">Pending</option>
-                        <option value="Approved">Approved</option>
-                        <option value="Rejected">Rejected</option>
-                      </select>
-                    ) : (
-                      <span
-                        className={`px-2 py-1 rounded-full text-xs font-medium cursor-pointer ${leave.status === 'Approved' ? 'bg-green-100 text-green-800' :
-                          leave.status === 'Rejected' ? 'bg-red-100 text-red-800' :
-                            'bg-yellow-100 text-yellow-800'
-                          }`}
-                        onClick={() => setEditingStatusId(leave._id)}
-                      >
-                        {leave.status}
-                      </span>
-                    )
-                  ) : (
-                    <span className={`px-2 py-1 rounded-full text-xs font-medium ${leave.status === 'Approved' ? 'bg-green-100 text-green-800' :
-                      leave.status === 'Rejected' ? 'bg-red-100 text-red-800' :
-                        'bg-yellow-100 text-yellow-800'
-                      }`}>
-                      {leave.status}
-                    </span>
-                  )}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                  {formatDate(leave.createdAt)}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 relative">
-                  <div className="flex space-x-2">
-                    <button
-                      onClick={() => openViewModal(leave)}
-                      className="p-2 rounded hover:bg-gray-100 text-blue-600"
-                      title="View"
-                    >
-                      <Eye className="h-5 w-5" />
-                    </button>
-                    {currentUser && (currentUser.role === 'Admin' || currentUser.role === 'SuperAdmin') && (
-                      <button
-                        onClick={() => openEditModal(leave)}
-                        className="p-2 rounded hover:bg-gray-100 text-purple-600"
-                        title="Edit"
-                      >
-                        <Edit className="h-5 w-5" />
-                      </button>
-                    )}
-                    {currentUser && currentUser.role === 'SuperAdmin' && (
-                      <button
-                        onClick={() => handleDelete(leave._id)}
-                        className="p-2 rounded hover:bg-gray-100 text-red-600"
-                        title="Delete"
-                      >
-                        <Trash2 className="h-5 w-5" />
-                      </button>
-                    )}
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <DataTable
+          columns={columns}
+          data={leaves.filter(leave => leave.employee)}
+          loading={false}
+          searchable
+          searchPlaceholder="Search leaves..."
+          sortable
+          pagination
+          pageSize={itemsPerPage}
+          pageSizes={[5, 10, 25, 50, 100]}
+          selectable={false}
+          stickyHeader
+          totalRecords={totalItems}
+          emptyTitle="No leave requests found"
+          emptyDescription="There are no leave requests to display."
+        />
       </div>
       {leaves.length === 0 && (
         <div className="text-center py-8 text-gray-500">No leave requests found</div>
       )}
 
-      {/* Pagination */}
-      {totalPages > 1 && (
-        <Pagination className="mt-6">
-          <PaginationContent>
-            <PaginationItem>
-              <PaginationPrevious
-                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                className={currentPage === 1 ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-              />
-            </PaginationItem>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-              <PaginationItem key={page}>
-                <PaginationLink
-                  onClick={() => setCurrentPage(page)}
-                  isActive={currentPage === page}
-                  className="cursor-pointer"
-                >
-                  {page}
-                </PaginationLink>
-              </PaginationItem>
-            ))}
-            <PaginationItem>
-              <PaginationNext
-                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                className={currentPage === totalPages ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-              />
-            </PaginationItem>
-          </PaginationContent>
-        </Pagination>
-      )}
+      <div className="mt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-border pt-4">
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <span>{currentPage}</span>
+          <span>/</span>
+          <span className="font-medium text-foreground">{totalPages}</span>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
+            disabled={currentPage === 1}
+            className="h-8 w-8 flex items-center justify-center rounded-lg text-sm font-medium transition-colors text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+          >
+            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7"></path></svg>
+          </button>
+          {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => i + 1).map(page => (
+            <button
+              key={page}
+              onClick={() => setCurrentPage(page)}
+              className={page === currentPage
+                ? 'h-8 w-8 flex items-center justify-center rounded-lg text-sm font-medium transition-colors bg-primary text-primary-foreground shadow-sm'
+                : 'h-8 w-8 flex items-center justify-center rounded-lg text-sm font-medium transition-colors text-gray-600 hover:bg-gray-100 hover:text-gray-900'}
+            >
+              {page}
+            </button>
+          ))}
+          <button
+            onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
+            disabled={currentPage === totalPages || totalPages === 0}
+            className="h-8 w-8 flex items-center justify-center rounded-lg text-sm font-medium transition-colors text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+          >
+            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7"></path></svg>
+          </button>
+        </div>
+      </div>
 
       <RequestLeaveModal
         showModal={showRequestModal}

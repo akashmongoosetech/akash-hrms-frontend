@@ -1,20 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Edit, Trash2, Eye, Printer, Search, Plus } from 'lucide-react';
+import { Edit, Trash2, Eye, Printer } from 'lucide-react';
 import DeleteModal from '../../../Common/DeleteModal';
 import { formatDate } from '../../../Common/Commonfunction';
 import toast from 'react-hot-toast';
 import QRCode from 'qrcode';
-import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from '../../ui/pagination';
-import { UniversalSkeleton, BaseSkeleton } from '../../ui/skeleton';
-
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import DataTable from '@/components/common/DataTable';
+import type { DataTableColumn } from '@/components/common/DataTable';
 
 interface Client {
   _id: string;
@@ -129,7 +120,6 @@ export default function AccountTable({ onAdd, onEdit, onView }: AccountTableProp
 
   const handlePrint = async (invoice: Invoice) => {
     try {
-      // Generate QR code data URL
       const qrData = `Invoice: ${invoice.invoiceNo} - Amount: ₹${invoice.amount}`;
       const qrCodeDataURL = await QRCode.toDataURL(qrData, {
         width: 150,
@@ -140,7 +130,6 @@ export default function AccountTable({ onAdd, onEdit, onView }: AccountTableProp
         }
       });
 
-      // Create a printable version of the invoice
       const printWindow = window.open('', '_blank');
       if (printWindow) {
         const clientAddress = [invoice.client.city, invoice.client.state, invoice.client.country].filter(Boolean).join(', ');
@@ -339,89 +328,121 @@ export default function AccountTable({ onAdd, onEdit, onView }: AccountTableProp
     }
   };
 
+  const columns: DataTableColumn<Invoice>[] = [
+    {
+      key: '#',
+      header: '#',
+      accessor: '_id',
+      sortable: false,
+      searchable: false,
+      width: 50,
+      render: (_value, _row, index) => (currentPage - 1) * itemsPerPage + index + 1,
+    },
+    {
+      key: 'invoiceNo',
+      header: 'Invoice No',
+      accessor: 'invoiceNo',
+      sortable: true,
+      searchable: true,
+    },
+    {
+      key: 'client',
+      header: 'Client',
+      accessor: 'client',
+      searchable: true,
+      render: (_value, row) => (
+        <div>
+          <div className="font-medium">{row.client.name}</div>
+          <div className="text-gray-500 text-xs">{row.client.email}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'date',
+      header: 'Date',
+      accessor: 'date',
+      sortable: true,
+      type: 'date',
+    },
+    {
+      key: 'type',
+      header: 'Type',
+      accessor: 'type',
+      searchable: true,
+      render: (_value, row) => (
+        <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getTypeColor(row.type)}`}>
+          {row.type}
+        </span>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      accessor: 'status',
+      searchable: true,
+      type: 'status',
+    },
+    {
+      key: 'amount',
+      header: 'Amount',
+      accessor: 'amount',
+      sortable: true,
+      type: 'currency',
+      currencySymbol: '₹',
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      type: 'actions',
+      sortable: false,
+      searchable: false,
+      width: 160,
+      render: (_value, row) => (
+        <div className="flex space-x-2">
+          <button
+            onClick={() => onView(row)}
+            className="text-blue-600 hover:text-blue-900"
+            title="View"
+          >
+            <Eye className="h-5 w-5" />
+          </button>
+          <button
+            onClick={() => onEdit(row)}
+            className="text-green-600 hover:text-green-900"
+            title="Edit"
+          >
+            <Edit className="h-5 w-5" />
+          </button>
+          <button
+            onClick={() => handlePrint(row)}
+            className="text-purple-600 hover:text-purple-900"
+            title="Print"
+          >
+            <Printer className="h-5 w-5" />
+          </button>
+          <button
+            onClick={() => handleDelete(row._id)}
+            className="text-red-600 hover:text-red-900"
+            title="Delete"
+          >
+            <Trash2 className="h-5 w-5" />
+          </button>
+        </div>
+      ),
+    },
+  ];
+
   if (loading) {
     return (
       <div className="space-y-6">
-        {/* Header Skeleton */}
         <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 w-full">
-          <BaseSkeleton className="h-8 w-40" />
-          <BaseSkeleton className="h-10 w-32" />
+          <div className="h-8 w-40 animate-pulse rounded-md bg-gray-200" />
+          <div className="h-10 w-32 animate-pulse rounded-md bg-gray-200" />
         </div>
-
-        {/* Search Skeleton */}
-        <BaseSkeleton className="h-10 w-full" />
-
-        {/* Table Skeleton */}
+        <div className="h-10 w-full animate-pulse rounded-md bg-gray-200" />
         <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
           <div className="overflow-x-auto">
-            <Table className="min-w-full divide-y divide-gray-200">
-              <TableHeader className="bg-gray-50">
-                <TableRow>
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-4" />
-                  </TableHead>
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-20" />
-                  </TableHead>
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-12" />
-                  </TableHead>
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-8" />
-                  </TableHead>
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-8" />
-                  </TableHead>
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-12" />
-                  </TableHead>
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-12" />
-                  </TableHead>
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-14" />
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody className="bg-white divide-y divide-gray-200">
-                {Array.from({ length: 10 }, (_, rowIndex) => (
-                  <TableRow key={rowIndex} className="hover:bg-gray-50">
-                    <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                      <BaseSkeleton className="h-5 w-8" />
-                    </TableCell>
-                    <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                      <BaseSkeleton className="h-5 w-24" />
-                    </TableCell>
-                    <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                      <div>
-                        <BaseSkeleton className="h-4 w-20 mb-1" />
-                        <BaseSkeleton className="h-3 w-28" />
-                      </div>
-                    </TableCell>
-                    <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                      <BaseSkeleton className="h-5 w-16" />
-                    </TableCell>
-                    <TableCell className="px-6 py-4 whitespace-nowrap">
-                      <BaseSkeleton className="h-5 w-12" />
-                    </TableCell>
-                    <TableCell className="px-6 py-4 whitespace-nowrap">
-                      <BaseSkeleton className="h-5 w-16" />
-                    </TableCell>
-                    <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                      <BaseSkeleton className="h-5 w-16" />
-                    </TableCell>
-                    <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                      <div className="flex space-x-2">
-                        <BaseSkeleton className="h-8 w-8 rounded" />
-                        <BaseSkeleton className="h-8 w-8 rounded" />
-                        <BaseSkeleton className="h-8 w-8 rounded" />
-                        <BaseSkeleton className="h-8 w-8 rounded" />
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <DataTable columns={columns} data={[]} loading skeletonRows={5} />
           </div>
         </div>
       </div>
@@ -430,122 +451,39 @@ export default function AccountTable({ onAdd, onEdit, onView }: AccountTableProp
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 w-full">
-        {/* Title */}
         <h2 className="text-lg sm:text-xl md:text-2xl font-bold text-gray-900 text-center sm:text-left">
           Invoice Management
         </h2>
-
-        {/* Add Button */}
         <button
           onClick={onAdd}
           className="bg-blue-600 text-white px-3 sm:px-4 py-2 rounded-lg hover:bg-blue-700 flex items-center justify-center space-x-2 w-full sm:w-auto"
         >
-          <Plus className="h-5 w-5" />
-          <span className="text-sm sm:text-base">Add Invoice</span>
+          <span className="flex items-center gap-1.5">
+            <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4"></path></svg>
+            <span>Add Invoice</span>
+          </span>
         </button>
       </div>
 
-      {/* Table */}
       <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
         <div className="overflow-x-auto">
-          <Table className="min-w-full divide-y divide-gray-200">
-            <TableHeader className="bg-gray-50">
-              <TableRow>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  #
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Invoice No
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Client
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Date
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Type
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Status
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Amount
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Actions
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody className="bg-white divide-y divide-gray-200">
-              {filteredInvoices.map((invoice, index) => (
-                <TableRow key={invoice._id} className="hover:bg-gray-50">
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    {(currentPage - 1) * itemsPerPage + index + 1}
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    {invoice.invoiceNo}
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    <div>
-                      <div className="font-medium">{invoice.client.name}</div>
-                      <div className="text-gray-500 text-xs">{invoice.client.email}</div>
-                    </div>
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {formatDate(invoice.date)}
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap">
-                    <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getTypeColor(invoice.type)}`}>
-                      {invoice.type}
-                    </span>
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap">
-                    <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getStatusColor(invoice.status)}`}>
-                      {invoice.status}
-                    </span>
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    ₹{invoice.amount.toLocaleString()}
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                    <div className="flex space-x-2">
-                      <button
-                        onClick={() => onView(invoice)}
-                        className="text-blue-600 hover:text-blue-900"
-                        title="View"
-                      >
-                        <Eye className="h-5 w-5" />
-                      </button>
-                      <button
-                        onClick={() => onEdit(invoice)}
-                        className="text-green-600 hover:text-green-900"
-                        title="Edit"
-                      >
-                        <Edit className="h-5 w-5" />
-                      </button>
-                      <button
-                        onClick={() => handlePrint(invoice)}
-                        className="text-purple-600 hover:text-purple-900"
-                        title="Print"
-                      >
-                        <Printer className="h-5 w-5" />
-                      </button>
-                      <button
-                        onClick={() => handleDelete(invoice._id)}
-                        className="text-red-600 hover:text-red-900"
-                        title="Delete"
-                      >
-                        <Trash2 className="h-5 w-5" />
-                      </button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <DataTable
+            columns={columns}
+            data={filteredInvoices}
+            loading={false}
+            searchable
+            searchPlaceholder="Search invoices..."
+            sortable
+            pagination
+            pageSize={itemsPerPage}
+            pageSizes={[5, 10, 25, 50, 100]}
+            selectable={false}
+            stickyHeader
+            totalRecords={totalItems}
+            emptyTitle="No invoices found matching your search."
+            emptyDescription="Try adjusting your search criteria to find what you are looking for."
+          />
         </div>
       </div>
 
@@ -553,37 +491,6 @@ export default function AccountTable({ onAdd, onEdit, onView }: AccountTableProp
         <div className="text-center py-12">
           <p className="text-gray-500">No invoices found matching your search.</p>
         </div>
-      )}
-
-      {/* Pagination */}
-      {totalPages > 1 && (
-        <Pagination className="mt-6">
-          <PaginationContent>
-            <PaginationItem>
-              <PaginationPrevious
-                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                className={currentPage === 1 ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-              />
-            </PaginationItem>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-              <PaginationItem key={page}>
-                <PaginationLink
-                  onClick={() => setCurrentPage(page)}
-                  isActive={currentPage === page}
-                  className="cursor-pointer"
-                >
-                  {page}
-                </PaginationLink>
-              </PaginationItem>
-            ))}
-            <PaginationItem>
-              <PaginationNext
-                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                className={currentPage === totalPages ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-              />
-            </PaginationItem>
-          </PaginationContent>
-        </Pagination>
       )}
 
       <DeleteModal

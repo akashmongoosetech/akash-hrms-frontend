@@ -1,19 +1,10 @@
 ﻿import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Edit, Trash2, Eye, Plus } from 'lucide-react';
+import { Edit, Trash2, Eye } from 'lucide-react';
 import DeleteModal from '../../Common/DeleteModal';
-import { formatDate, sortEmployeesAlphabetically } from '../../Common/Commonfunction';
-import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from '../ui/pagination';
-import { UniversalSkeleton, BaseSkeleton } from '../ui/skeleton';
-
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import { formatDate } from '../../Common/Commonfunction';
+import DataTable from '@/components/common/DataTable';
+import type { DataTableColumn } from '@/components/common/DataTable';
 
 interface Employee {
   _id: string;
@@ -32,6 +23,20 @@ interface Employee {
   };
   photo?: string;
 }
+
+const initialsOf = (employee: Employee) =>
+  `${employee.firstName.charAt(0)}${employee.lastName.charAt(0)}`.toUpperCase();
+
+const statusBadge = (status: string | undefined) => {
+  const active = (status || 'Active') === 'Active';
+  return (
+    <span
+      className={`px-1 py-1 rounded-full text-xs font-medium ${active ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}
+    >
+      {status || 'Active'}
+    </span>
+  );
+};
 
 export default function EmployeeTable() {
   const navigate = useNavigate();
@@ -56,18 +61,125 @@ export default function EmployeeTable() {
   });
   const [departments, setDepartments] = useState<{ _id: string; name: string }[]>([]);
   const [currentUser, setCurrentUser] = useState<any>(null);
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 10;
 
-  // Paging is done on the client: the API orders by createdAt only, and many
-  // seeded employees share the same timestamp, so server pages could overlap.
-  // Fetching the full roster once also keeps alphabetical order global.
-  const employees = allEmployees.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage
-  );
-  const totalItems = allEmployees.length;
-  const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage));
+  const columns: DataTableColumn<Employee>[] = [
+    {
+      key: '#',
+      header: '#',
+      accessor: '_id',
+      sortable: false,
+      searchable: false,
+      width: 50,
+      render: (_value, _row, index) => index + 1,
+    },
+    {
+      key: 'employeeCode',
+      header: 'Employee Code',
+      accessor: 'employeeCode',
+      sortable: true,
+      searchable: true,
+    },
+    {
+      key: 'profile',
+      header: 'Profile',
+      accessor: '_id',
+      sortable: false,
+      searchable: true,
+      render: (_value, row) => (
+        <div className="flex items-center space-x-3">
+          <div className="h-10 w-10 rounded-full overflow-hidden bg-gray-200 flex items-center justify-center">
+            {row.photo ? (
+              <img
+                src={row.photo}
+                alt={`${row.firstName} ${row.lastName}`}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <span className="text-gray-600 text-sm font-semibold">
+                {initialsOf(row)}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-col">
+            <span className="text-sm font-medium text-gray-900">
+              {row.firstName} {row.lastName} &nbsp;
+              {statusBadge(row.status)}
+            </span>
+            <span className="text-xs text-gray-500">{row.email}</span>
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'department',
+      header: 'Department',
+      accessor: 'department.name',
+      sortable: true,
+      searchable: true,
+    },
+    {
+      key: 'joiningDate',
+      header: 'Joining Date',
+      accessor: 'joiningDate',
+      sortable: true,
+      type: 'date',
+    },
+    {
+      key: 'mobile',
+      header: 'Mobile',
+      accessor: 'mobile1',
+      sortable: true,
+      searchable: true,
+    },
+    {
+      key: 'dob',
+      header: 'DOB',
+      accessor: 'joiningDate',
+      sortable: false,
+      type: 'date',
+    },
+    {
+      key: 'salary',
+      header: 'Salary',
+      accessor: 'salary',
+      sortable: true,
+      type: 'currency',
+      currencySymbol: '₹',
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      type: 'actions',
+      sortable: false,
+      searchable: false,
+      width: 150,
+      render: (_value, row) => (
+        <div className="flex space-x-2">
+          <button
+            onClick={() => openViewEmployee(row)}
+            className="p-2 rounded hover:bg-gray-100 text-gray-600"
+            title="View"
+          >
+            <Eye className="h-5 w-5" />
+          </button>
+          <button
+            onClick={() => navigate(`/employees/edit/${row._id}`)}
+            className="p-2 rounded hover:bg-gray-100 text-blue-600"
+            title="Edit"
+          >
+            <Edit className="h-5 w-5" />
+          </button>
+          <button
+            onClick={() => handleDelete(row._id)}
+            className="p-2 rounded hover:bg-gray-100 text-red-600"
+            title="Delete"
+          >
+            <Trash2 className="h-5 w-5" />
+          </button>
+        </div>
+      ),
+    },
+  ];
 
   useEffect(() => {
     fetchEmployees();
@@ -79,7 +191,6 @@ export default function EmployeeTable() {
     try {
       const token = localStorage.getItem('token');
       if (!token) return;
-      // Decode token to get id
       const payload = JSON.parse(atob(token.split('.')[1]));
       const userId = payload.id;
       const response = await fetch(`${(import.meta as any).env.VITE_API_URL || 'http://localhost:5000'}/users/${userId}`, {
@@ -160,14 +271,8 @@ export default function EmployeeTable() {
         page += 1;
       } while (page <= pages && page <= MAX_PAGES);
 
-      const sorted = sortEmployeesAlphabetically(collected);
-      setAllEmployees(sorted);
+      setAllEmployees(collected);
       setError(null);
-
-      // If deleting the last row emptied the final page, step back onto a page
-      // that still has data.
-      const lastPage = Math.max(1, Math.ceil(sorted.length / itemsPerPage));
-      if (currentPage > lastPage) setCurrentPage(lastPage);
     } catch (err) {
       setError('Error fetching employees');
     } finally {
@@ -261,7 +366,7 @@ export default function EmployeeTable() {
         lastName: employee.lastName,
         email: employee.email,
         role: employee.role,
-        joiningDate: employee.joiningDate.split('T')[0], // Format for date input
+        joiningDate: employee.joiningDate.split('T')[0],
         mobile1: employee.mobile1,
         salary: employee.salary?.toString() || '',
         status: employee.status || 'Active',
@@ -277,97 +382,20 @@ export default function EmployeeTable() {
     setViewEmployee(employee);
   };
 
-
   if (loading) {
     return (
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
         <div className="flex justify-between items-center mb-6">
-          <BaseSkeleton className="h-6 w-32" />
-          <BaseSkeleton className="h-10 w-32" />
+          <div className="h-6 w-32 animate-pulse rounded-md bg-gray-200" />
+          <div className="h-10 w-32 animate-pulse rounded-md bg-gray-200" />
         </div>
         <div className="overflow-x-auto">
-          <Table className="min-w-full divide-y divide-gray-200">
-            <TableHeader className="bg-gray-50">
-              <TableRow>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-4" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-16" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-12" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-16" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-12" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-20" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-12" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-8" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-12" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-14" />
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody className="bg-white divide-y divide-gray-200">
-              {Array.from({ length: itemsPerPage }, (_, rowIndex) => (
-                <TableRow key={rowIndex} className="hover:bg-gray-50">
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    <BaseSkeleton className="h-5 w-8" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    <BaseSkeleton className="h-5 w-16" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap">
-                    <div className="flex items-center space-x-3">
-                      <UniversalSkeleton type="avatar" size={40} />
-                      <div className="flex flex-col space-y-1">
-                        <BaseSkeleton className="h-4 w-24" />
-                        <BaseSkeleton className="h-3 w-32" />
-                      </div>
-                    </div>
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    <BaseSkeleton className="h-5 w-20" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <BaseSkeleton className="h-5 w-16" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <BaseSkeleton className="h-5 w-20" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <BaseSkeleton className="h-5 w-24" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <BaseSkeleton className="h-5 w-20" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <BaseSkeleton className="h-5 w-16" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 relative">
-                    <div className="flex space-x-2">
-                      <BaseSkeleton className="h-8 w-8 rounded" />
-                      <BaseSkeleton className="h-8 w-8 rounded" />
-                      <BaseSkeleton className="h-8 w-8 rounded" />
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <DataTable
+            columns={columns}
+            data={[]}
+            loading
+            skeletonRows={4}
+          />
         </div>
       </div>
     );
@@ -379,171 +407,31 @@ export default function EmployeeTable() {
 
   return (
     <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-      <div className="flex justify-between items-center mb-6">
-        <h3 className="text-lg font-semibold text-gray-900">Employees</h3>
-        <button
-          onClick={() => {
-            if (currentUser && (currentUser.role === 'Admin' || currentUser.role === 'SuperAdmin')) {
-              navigate('/employees/add');
-            } else {
-              openModal();
-            }
-          }}
-          className="flex items-center space-x-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors"
-        >
-          <Plus className="h-4 w-4" />
-          <span>Add Employee</span>
-        </button>
-      </div>
-      <div className="overflow-x-auto">
-        <Table className="min-w-full divide-y divide-gray-200">
-          <TableHeader className="bg-gray-50">
-            <TableRow>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">#</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Employee Code</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Profile</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Department</TableHead>
-              {/* <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</TableHead> */}
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Joining Date</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Mobile</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">DOB</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Salary</TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody className="bg-white divide-y divide-gray-200">
-            {employees.map((employee, index) => (
-              <TableRow key={employee._id} className="hover:bg-gray-50">
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                  {(currentPage - 1) * itemsPerPage + index + 1}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                  {employee.employeeCode || '-'}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap">
-                  <div className="flex items-center space-x-3">
-                    {/* Profile Photo / Initials */}
-                    <div className="h-10 w-10 rounded-full overflow-hidden bg-gray-200 flex items-center justify-center">
-                      {employee.photo ? (
-                        <img
-                          src={employee.photo}
-                          alt={`${employee.firstName} ${employee.lastName}`}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <span className="text-gray-600 text-sm font-semibold">
-                          {employee.firstName.charAt(0)}
-                          {employee.lastName.charAt(0)}
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Name and Email */}
-                    <div className="flex flex-col">
-                      <span className="text-sm font-medium text-gray-900">
-                        {employee.firstName} {employee.lastName} &nbsp;
-                        {/* Status */}
-                        <span className={`px-1 py-1 rounded-full text-xs font-medium mb-2 ${employee.status === 'Active' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
-                          }`}>
-                          {employee.status || 'Active'}
-                        </span>
-                        {/* Status End */}
-                      </span>
-                      <span className="text-xs text-gray-500">{employee.email}</span>
-                    </div>
-                  </div>
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                  {employee.department?.name || '-'}
-                </TableCell>
-                {/* <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                  <span className={`px-2 py-1 rounded-full text-xs font-medium ${employee.status === 'Active' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
-                    }`}>
-                    {employee.status || 'Active'}
-                  </span>
-                </TableCell> */}
-                {/* <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{employee.role}</TableCell> */}
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                  {employee.joiningDate && !isNaN(new Date(employee.joiningDate).getTime()) ? formatDate(employee.joiningDate) : '-'}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                  {employee.mobile1}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                  {employee.joiningDate && !isNaN(new Date(employee.joiningDate).getTime()) ? formatDate(employee.joiningDate) : '-'}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{employee.salary ? `â‚¹${employee.salary}` : '-'}</TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 relative">
-                  <div className="flex space-x-2">
-                    <button
-                      onClick={() => navigate(`/employees/view/${employee._id}`)}
-                      className="p-2 rounded hover:bg-gray-100 text-gray-600"
-                      title="View"
-                    >
-                      <Eye className="h-5 w-5" />
-                    </button>
-                    <button
-                      onClick={() => navigate(`/employees/edit/${employee._id}`)}
-                      className="p-2 rounded hover:bg-gray-100 text-blue-600"
-                      title="Edit"
-                    >
-                      <Edit className="h-5 w-5" />
-                    </button>
-                    <button
-                      onClick={() => handleDelete(employee._id)}
-                      className="p-2 rounded hover:bg-gray-100 text-red-600"
-                      title="Delete"
-                    >
-                      <Trash2 className="h-5 w-5" />
-                    </button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-      {allEmployees.length === 0 && (
-        <div className="text-center py-8 text-gray-500">No employees found</div>
-      )}
-
-      {totalItems > 0 && (
-        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm text-gray-500">
-            Showing {(currentPage - 1) * itemsPerPage + 1}–
-            {Math.min(currentPage * itemsPerPage, totalItems)} of {totalItems} employees
-          </p>
-          {totalPages > 1 && (
-            <Pagination className="mx-0 w-auto justify-start sm:justify-end">
-              <PaginationContent>
-                <PaginationItem>
-                  <PaginationPrevious
-                    onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                    className={currentPage === 1 ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-                  />
-                </PaginationItem>
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-                  <PaginationItem key={page}>
-                    <PaginationLink
-                      onClick={() => setCurrentPage(page)}
-                      isActive={currentPage === page}
-                      className="cursor-pointer"
-                    >
-                      {page}
-                    </PaginationLink>
-                  </PaginationItem>
-                ))}
-                <PaginationItem>
-                  <PaginationNext
-                    onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                    className={currentPage === totalPages ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-                  />
-                </PaginationItem>
-              </PaginationContent>
-            </Pagination>
-          )}
-        </div>
-      )}
+      <DataTable
+        columns={columns}
+        data={allEmployees}
+        loading={false}
+        searchable
+        searchPlaceholder="Search employees..."
+        sortable
+        pagination
+        pageSize={10}
+        pageSizes={[5, 10, 25, 50, 100]}
+        selectable={false}
+        stickyHeader
+        striped
+        emptyTitle="No employees found"
+        emptyDescription="There are no employees to display."
+        addable
+        addLabel="Add Employee"
+        onAdd={() => {
+          if (currentUser && (currentUser.role === 'Admin' || currentUser.role === 'SuperAdmin')) {
+            navigate('/employees/add');
+          } else {
+            openModal();
+          }
+        }}
+      />
 
       {/* View Modal */}
       {viewEmployee && (
@@ -551,7 +439,7 @@ export default function EmployeeTable() {
           <div className="bg-white rounded-lg p-6 w-full max-w-md">
             <div className="flex items-start justify-between">
               <h3 className="text-lg font-semibold">Employee Details</h3>
-              <button onClick={() => setViewEmployee(null)} className="text-gray-500 hover:text-gray-700">âœ•</button>
+              <button onClick={() => setViewEmployee(null)} className="text-gray-500 hover:text-gray-700">×</button>
             </div>
             <div className="mt-4 space-y-4 text-sm">
               <div>
@@ -576,7 +464,7 @@ export default function EmployeeTable() {
               </div>
               <div>
                 <div className="text-gray-500">Salary</div>
-                <div className="text-gray-800">{viewEmployee.salary ? `â‚¹${viewEmployee.salary}` : '-'}</div>
+                <div className="text-gray-800">{viewEmployee.salary ? `₹${viewEmployee.salary}` : '-'}</div>
               </div>
               <div>
                 <div className="text-gray-500">Department</div>

@@ -1,16 +1,7 @@
 import React from 'react';
-import { Eye, Edit, Trash2, NotebookPen } from 'lucide-react';
 import { formatDate, sortEmployeesAlphabetically } from '../../Common/Commonfunction';
-import { UniversalSkeleton, BaseSkeleton } from '../ui/skeleton';
-
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import DataTable from '@/components/common/DataTable';
+import type { DataTableColumn } from '@/components/common/DataTable';
 
 interface Report {
   _id: string;
@@ -56,6 +47,30 @@ interface ReportTableProps {
   onApplyFilters: () => void;
 }
 
+const formatTime = (time: string) => {
+  if (!time) return '';
+  const [hours, minutes] = time.split(':');
+  const hour = parseInt(hours);
+  const ampm = hour >= 12 ? 'PM' : 'AM';
+  const displayHour = hour % 12 || 12;
+  return `${displayHour}:${minutes} ${ampm}`;
+};
+
+const getWorkingHoursBadge = (workingHours: string) => {
+  if (!workingHours) return 'text-gray-600 bg-gray-100';
+
+  const [hours, minutes] = workingHours.split(':');
+  const totalMinutes = parseInt(hours) * 60 + parseInt(minutes);
+
+  if (totalMinutes >= 8 * 60) {
+    return 'text-green-800 bg-green-100';
+  } else if (totalMinutes >= 4 * 60 && totalMinutes < 8 * 60) {
+    return 'text-blue-800 bg-blue-100';
+  } else {
+    return 'text-red-800 bg-red-100';
+  }
+};
+
 const ReportTable: React.FC<ReportTableProps> = ({
   reports,
   role,
@@ -68,29 +83,138 @@ const ReportTable: React.FC<ReportTableProps> = ({
   onFiltersChange,
   onApplyFilters,
 }) => {
-  const formatTime = (time: string) => {
-    if (!time) return '';
-    const [hours, minutes] = time.split(':');
-    const hour = parseInt(hours);
-    const ampm = hour >= 12 ? 'PM' : 'AM';
-    const displayHour = hour % 12 || 12;
-    return `${displayHour}:${minutes} ${ampm}`;
-  };
-
-  const getWorkingHoursBadge = (workingHours: string) => {
-    if (!workingHours) return 'text-gray-600 bg-gray-100';
-
-    const [hours, minutes] = workingHours.split(':');
-    const totalMinutes = parseInt(hours) * 60 + parseInt(minutes);
-
-    if (totalMinutes >= 8 * 60) { // 8 hours or above
-      return 'text-green-800 bg-green-100';
-    } else if (totalMinutes >= 4 * 60 && totalMinutes < 8 * 60) { // 4:00 to 7:59
-      return 'text-blue-800 bg-blue-100';
-    } else { // below 3:59
-      return 'text-red-800 bg-red-100';
-    }
-  };
+  const columns: DataTableColumn<Report>[] = [
+    {
+      key: '#',
+      header: '#',
+      accessor: '_id',
+      sortable: false,
+      searchable: false,
+      width: 50,
+      render: (_value, _row, index) => index + 1,
+    },
+    ...(role && role !== 'Employee'
+      ? [
+          {
+            key: 'employee',
+            header: 'Employee',
+            accessor: 'employee',
+            searchable: true,
+            render: (_value, row) => (
+              <div className="flex items-center space-x-3">
+                {row.employee?.photo ? (
+                  <img
+                    className="h-8 w-8 rounded-full object-cover"
+                    src={row.employee.photo}
+                    alt={`${row.employee.firstName} ${row.employee.lastName}`}
+                  />
+                ) : (
+                  <div className="h-8 w-8 rounded-full bg-blue-500 flex items-center justify-center">
+                    <span className="text-white text-sm font-medium">
+                      {row.employee.firstName[0]}{row.employee.lastName[0]}
+                    </span>
+                  </div>
+                )}
+                <div className="ml-3 min-w-0">
+                  <div className="text-sm font-medium text-gray-900 truncate">
+                    {row.employee.firstName} {row.employee.lastName}
+                  </div>
+                  <div className="text-sm text-gray-500 truncate">{row.employee.email}</div>
+                </div>
+              </div>
+            ),
+          },
+        ]
+      : []),
+    {
+      key: 'date',
+      header: 'Date',
+      accessor: 'date',
+      sortable: true,
+      type: 'date',
+    },
+    {
+      key: 'startTime',
+      header: 'Start Time',
+      accessor: 'startTime',
+      sortable: true,
+    },
+    {
+      key: 'endTime',
+      header: 'End Time',
+      accessor: 'endTime',
+      sortable: true,
+    },
+    {
+      key: 'breakDuration',
+      header: 'Break (min)',
+      accessor: 'breakDuration',
+      sortable: true,
+      type: 'number',
+    },
+    {
+      key: 'workingHours',
+      header: 'Working Hours',
+      accessor: 'workingHours',
+      sortable: true,
+      render: (_value, row) => (
+        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getWorkingHoursBadge(row.workingHours)}`}>
+          {row.workingHours}
+        </span>
+      ),
+    },
+    {
+      key: 'totalHours',
+      header: 'Total Hours',
+      accessor: 'totalHours',
+      sortable: true,
+      render: (_value, row) => (
+        <span className="text-sm font-medium text-blue-600">{row.totalHours}</span>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      type: 'actions',
+      sortable: false,
+      searchable: false,
+      width: 140,
+      render: (_value, row) => (
+        <div className="flex items-center space-x-2">
+          <button
+            onClick={() => onView(row)}
+            className="text-blue-600 hover:text-blue-900 p-1"
+            title="View"
+          >
+            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7m-13.5-3a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+          </button>
+          {role && (role === 'Admin' || role === 'SuperAdmin') && (
+            <button
+              onClick={() => onEdit(row)}
+              className="text-green-600 hover:text-green-900 p-1"
+              title="Edit"
+            >
+              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+            </button>
+          )}
+          {role && (role === 'Admin' || role === 'SuperAdmin') && (
+            <button
+              onClick={() => onDelete(row._id)}
+              className="text-red-600 hover:text-red-900 p-1"
+              title="Delete"
+            >
+              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+            </button>
+          )}
+          {role === 'Employee' && row.note && row.note.trim() && (
+            <span className='text-red-600 hover:text-red-900' title='Note Found'>
+              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+            </span>
+          )}
+        </div>
+      ),
+    },
+  ];
 
   return (
     <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-auto">
@@ -142,350 +266,38 @@ const ReportTable: React.FC<ReportTableProps> = ({
       </div>
 
       {fetchingReports ? (
-        <>
-          {/* Mobile Card View Skeleton */}
-          <div className="block sm:hidden space-y-4 p-4">
-            {Array.from({ length: 5 }, (_, index) => (
-              <div key={index} className="bg-white border border-gray-200 rounded-lg p-4 shadow-sm">
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center">
-                    <UniversalSkeleton type="avatar" size={40} />
-                    <div className="ml-3">
-                      <BaseSkeleton className="h-4 w-24 mb-1" />
-                      <BaseSkeleton className="h-3 w-32" />
-                    </div>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    <BaseSkeleton className="h-6 w-6 rounded" />
-                    <BaseSkeleton className="h-6 w-6 rounded" />
-                    <BaseSkeleton className="h-6 w-6 rounded" />
-                  </div>
-                </div>
-                <div className="mt-4">
-                  <BaseSkeleton className="h-4 w-16 mb-2" />
-                  <div className="grid grid-cols-2 gap-2 text-sm">
-                    <BaseSkeleton className="h-4 w-20" />
-                    <BaseSkeleton className="h-4 w-24" />
-                    <BaseSkeleton className="h-4 w-24" />
-                    <BaseSkeleton className="h-4 w-20" />
-                    <BaseSkeleton className="h-4 w-28" />
-                    <BaseSkeleton className="h-4 w-20" />
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-          {/* Desktop Table View Skeleton */}
-          <div className="hidden sm:block">
-            <div className="overflow-x-auto">
-              <Table className="w-full">
-                <TableHeader className="bg-gray-50 border-b border-gray-200">
-                  <TableRow>
-                    <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      <BaseSkeleton className="h-4 w-4" />
-                    </TableHead>
-                    {role && role !== 'Employee' && (
-                      <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        <BaseSkeleton className="h-4 w-16" />
-                      </TableHead>
-                    )}
-                    <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      <BaseSkeleton className="h-4 w-8" />
-                    </TableHead>
-                    <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      <BaseSkeleton className="h-4 w-16" />
-                    </TableHead>
-                    <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      <BaseSkeleton className="h-4 w-12" />
-                    </TableHead>
-                    <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      <BaseSkeleton className="h-4 w-16" />
-                    </TableHead>
-                    <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      <BaseSkeleton className="h-4 w-20" />
-                    </TableHead>
-                    <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      <BaseSkeleton className="h-4 w-16" />
-                    </TableHead>
-                    <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      <BaseSkeleton className="h-4 w-14" />
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody className="bg-white divide-y divide-gray-200">
-                  {Array.from({ length: 5 }, (_, rowIndex) => (
-                    <TableRow key={rowIndex} className="hover:bg-gray-50">
-                      <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                        <BaseSkeleton className="h-5 w-8" />
-                      </TableCell>
-                      {role && role !== 'Employee' && (
-                        <TableCell className="px-6 py-4 whitespace-nowrap">
-                          <div className="flex items-center">
-                            <UniversalSkeleton type="avatar" size={32} />
-                            <div className="ml-3">
-                              <BaseSkeleton className="h-4 w-20 mb-1" />
-                              <BaseSkeleton className="h-3 w-24" />
-                            </div>
-                          </div>
-                        </TableCell>
-                      )}
-                      <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        <BaseSkeleton className="h-5 w-16" />
-                      </TableCell>
-                      <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        <BaseSkeleton className="h-5 w-12" />
-                      </TableCell>
-                      <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        <BaseSkeleton className="h-5 w-12" />
-                      </TableCell>
-                      <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        <BaseSkeleton className="h-5 w-8" />
-                      </TableCell>
-                      <TableCell className="px-6 py-4 whitespace-nowrap">
-                        <BaseSkeleton className="h-5 w-12" />
-                      </TableCell>
-                      <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-blue-600">
-                        <BaseSkeleton className="h-5 w-12" />
-                      </TableCell>
-                      <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                        <div className="flex items-center space-x-2">
-                          <BaseSkeleton className="h-6 w-6 rounded" />
-                          <BaseSkeleton className="h-6 w-6 rounded" />
-                          <BaseSkeleton className="h-6 w-6 rounded" />
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          </div>
-        </>
+        <div className="p-4">
+          <DataTable
+            columns={columns}
+            data={[]}
+            loading
+            skeletonRows={5}
+            searchable={false}
+            pagination={false}
+          />
+        </div>
       ) : reports.length === 0 ? (
         <div className="p-6 text-center">
           <p className="text-gray-600">No reports found.</p>
         </div>
       ) : (
-        <>
-          {/* Mobile Card View */}
-          <div className="block sm:hidden space-y-4 p-4">
-            {reports.map((report) => (
-              <div key={report._id} className="bg-white border border-gray-200 rounded-lg p-4 shadow-sm">
-                {/* Employee Profile Section */}
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center">
-                    {report.employee ? (
-                      <>
-                        {report.employee.photo ? (
-                          <img
-                            className="h-10 w-10 rounded-full object-cover"
-                            src={report.employee.photo}
-                            alt={`${report.employee.firstName} ${report.employee.lastName}`}
-                          />
-                        ) : (
-                          <div className="h-10 w-10 rounded-full bg-blue-500 flex items-center justify-center">
-                            <span className="text-white text-sm font-medium">
-                              {report.employee.firstName[0]}{report.employee.lastName[0]}
-                            </span>
-                          </div>
-                        )}
-                        <div className="ml-3">
-                          <div className="text-sm font-medium text-gray-900">
-                            {report.employee.firstName} {report.employee.lastName}
-                          </div>
-                          <div className="text-sm text-gray-500">{report.employee.email}</div>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="text-sm text-gray-500">Employee not found</div>
-                    )}
-                  </div>
-                  <div className="flex items-center space-x-2 mb-3">
-                    <button
-                      onClick={() => onView(report)}
-                      className="text-blue-600 hover:text-blue-900"
-                      title="View"
-                    >
-                      <Eye size={16} />
-                    </button>
-                    {role && (role === 'Admin' || role === 'SuperAdmin') && (
-                      <button
-                        onClick={() => onEdit(report)}
-                        className="text-green-600 hover:text-green-900"
-                        title="Edit"
-                      >
-                        <Edit size={16} />
-                      </button>
-                    )}
-                    {role && (role === 'Admin' || role === 'SuperAdmin') && (
-                      <button
-                        onClick={() => onDelete(report._id)}
-                        className="text-red-600 hover:text-red-900"
-                        title="Delete"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    )}
-                    {role === 'Employee' && report.note && report.note.trim() && (
-                      <span className='text-red-600 hover:text-red-900' title='Note Found'>
-                        <NotebookPen size={16} />
-                      </span>
-                    )}
-                  </div>
-                </div>
-                {/* Report Details */}
-                <div className="mt-4">
-                  <h4 className="text-sm font-medium text-gray-700 mb-2">Report:</h4>
-                  <div className="grid grid-cols-2 gap-2 text-sm">
-                    <div><strong>Date:</strong> {formatDate(report.date)}</div>
-                    <div><strong>Start Time:</strong> {formatTime(report.startTime)}</div>
-                    <div><strong>End Time:</strong> {formatTime(report.endTime)}</div>
-                    <div><strong>Break (min):</strong> {report.breakDuration}</div>
-                    <div><strong>Working Hours:</strong> <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getWorkingHoursBadge(report.workingHours)}`}>{report.workingHours}</span></div>
-                    <div><strong>Total Hours:</strong> {report.totalHours}</div>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-          {/* Desktop Table View */}
-          <div className="hidden sm:block">
-            <div className="overflow-x-auto">
-              <Table className="w-full">
-                <TableHeader className="bg-gray-50 border-b border-gray-200">
-                  <TableRow>
-                    <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      #
-                    </TableHead>
-                    {role && role !== 'Employee' && (
-                      <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Employee
-                      </TableHead>
-                    )}
-                    <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Date
-                    </TableHead>
-                    <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Start Time
-                    </TableHead>
-                    <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      End Time
-                    </TableHead>
-                    <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Break (min)
-                    </TableHead>
-                    <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Working Hours
-                    </TableHead>
-                    <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Total Hours
-                    </TableHead>
-                    <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Actions
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody className="bg-white divide-y divide-gray-200">
-                  {reports.map((report, index) => (
-                    <TableRow key={report._id} className="hover:bg-gray-50">
-                      <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                        {index + 1}
-                      </TableCell>
-                      {role && role !== 'Employee' && (
-                        <TableCell className="px-6 py-4 whitespace-nowrap">
-                          {report.employee ? (
-                            <div className="flex items-center">
-                              {report.employee.photo ? (
-                                <img
-                                  className="h-8 w-8 rounded-full object-cover"
-                                  src={report.employee.photo}
-                                  alt={`${report.employee.firstName} ${report.employee.lastName}`}
-                                />
-                              ) : (
-                                <div className="h-8 w-8 rounded-full bg-blue-500 flex items-center justify-center">
-                                  <span className="text-white text-sm font-medium">
-                                    {report.employee.firstName[0]}{report.employee.lastName[0]}
-                                  </span>
-                                </div>
-                              )}
-                              <div className="ml-3">
-                                <div className="text-sm font-medium text-gray-900">
-                                  {report.employee.firstName} {report.employee.lastName}
-                                </div>
-                                <div className="text-sm text-gray-500">{report.employee.email}</div>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="text-sm text-gray-500">Employee not found</div>
-                          )}
-                        </TableCell>
-                      )}
-                      <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        {formatDate(report.date)}
-                      </TableCell>
-                      <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        {formatTime(report.startTime)}
-                      </TableCell>
-                      <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        {formatTime(report.endTime)}
-                      </TableCell>
-                      <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        {report.breakDuration}
-                      </TableCell>
-                      <TableCell className="px-6 py-4 whitespace-nowrap">
-                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getWorkingHoursBadge(report.workingHours)}`}>
-                          {report.workingHours}
-                        </span>
-                      </TableCell>
-                      <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-blue-600">
-                        {report.totalHours}
-                      </TableCell>
-                      <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                        <div className="flex items-center space-x-2">
-                          <button
-                            onClick={() => onView(report)}
-                            className="text-blue-600 hover:text-blue-900"
-                            title="View"
-                          >
-                            <Eye size={16} />
-                          </button>
-                          {role && (role === 'Admin' || role === 'SuperAdmin') && (
-                            <button
-                              onClick={() => onEdit(report)}
-                              className="text-green-600 hover:text-green-900"
-                              title="Edit"
-                            >
-                              <Edit size={16} />
-                            </button>
-                          )}
-                          {role && (role === 'Admin' || role === 'SuperAdmin') && (
-                            <button
-                              onClick={() => onDelete(report._id)}
-                              className="text-red-600 hover:text-red-900"
-                              title="Delete"
-                            >
-                              <Trash2 size={16} />
-                            </button>
-                          )}
-                          {/* If note get then display this icon */}
-                          {role === 'Employee' && (
-                            <>
-                              {report.note && report.note.trim() && (
-                                <span className='text-red-600 hover:text-red-900' title='Note Found'>
-                                  <NotebookPen size={16} />
-                                </span>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          </div>
-        </>
+        <div className="p-4">
+          <DataTable
+            columns={columns}
+            data={reports}
+            loading={false}
+            searchable
+            searchPlaceholder="Search reports..."
+            sortable
+            pagination
+            pageSize={10}
+            pageSizes={[5, 10, 25, 50, 100]}
+            selectable={false}
+            stickyHeader
+            emptyTitle="No reports found."
+            emptyDescription="There are no reports to display."
+          />
+        </div>
       )}
     </div>
   );

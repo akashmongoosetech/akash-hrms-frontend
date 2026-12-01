@@ -1,19 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { Edit, Trash2, UserPlus, Search } from 'lucide-react';
+import { formatDate, formatDay } from '../../Common/Commonfunction';
 import toast from 'react-hot-toast';
 import DeleteModal from '../../Common/DeleteModal';
-import { formatDate, formatDay } from '../../Common/Commonfunction';
-import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from '../ui/pagination';
-import { UniversalSkeleton, BaseSkeleton } from '../ui/skeleton';
-
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import DataTable from '@/components/common/DataTable';
+import type { DataTableColumn } from '@/components/common/DataTable';
 
 interface Holiday {
   _id: string;
@@ -69,7 +59,6 @@ export default function HolidayTable() {
       setLoading(false);
     }
   };
-
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -143,66 +132,74 @@ export default function HolidayTable() {
     setFormData({ name: '', date: '' });
   };
 
+  const columns: DataTableColumn<Holiday>[] = [
+    {
+      key: '#',
+      header: '#',
+      accessor: '_id',
+      sortable: false,
+      searchable: false,
+      width: 50,
+      render: (_value, _row, index) => index + 1,
+    },
+    {
+      key: 'name',
+      header: 'Holiday Name',
+      accessor: 'name',
+      sortable: true,
+      searchable: true,
+    },
+    {
+      key: 'date',
+      header: 'Holiday Date',
+      accessor: 'date',
+      sortable: true,
+      type: 'date',
+    },
+    {
+      key: 'day',
+      header: 'Day',
+      accessor: 'date',
+      sortable: false,
+      render: (_value, row) => formatDay(row.date),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      type: 'actions',
+      sortable: false,
+      searchable: false,
+      width: 120,
+      render: (_value, row) => (
+        <div className="flex space-x-2">
+          <button
+            onClick={() => handleEdit(row)}
+            className="text-blue-600 hover:text-blue-900"
+          >
+            <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+          </button>
+          <button
+            onClick={() => handleDelete(row._id)}
+            className="text-red-600 hover:text-red-900"
+          >
+            <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+          </button>
+        </div>
+      ),
+    },
+  ];
+
   if (loading) {
     return (
       <div className="space-y-6">
-        {/* Header Skeleton */}
         <div className="flex justify-between items-center">
-          <BaseSkeleton className="h-8 w-32" />
-          <BaseSkeleton className="h-10 w-32" />
+          <div className="h-8 w-32 animate-pulse rounded-md bg-gray-200" />
+          <div className="h-10 w-32 animate-pulse rounded-md bg-gray-200" />
         </div>
-
-        {/* Search Skeleton */}
-        <BaseSkeleton className="h-10 w-full" />
-
-        {/* Table Skeleton */}
+        <div className="h-10 w-full animate-pulse rounded-md bg-gray-200" />
         <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
           <div className="overflow-x-auto">
-            <Table className="min-w-full divide-y divide-gray-200">
-              <TableHeader className="bg-gray-50">
-                <TableRow>
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-4" />
-                  </TableHead>
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-24" />
-                  </TableHead>
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-20" />
-                  </TableHead>
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-8" />
-                  </TableHead>
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    <BaseSkeleton className="h-4 w-14" />
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody className="bg-white divide-y divide-gray-200">
-                {Array.from({ length: 10 }, (_, rowIndex) => (
-                  <TableRow key={rowIndex} className="hover:bg-gray-50">
-                    <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                      <BaseSkeleton className="h-5 w-8" />
-                    </TableCell>
-                    <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                      <BaseSkeleton className="h-5 w-32" />
-                    </TableCell>
-                    <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                      <BaseSkeleton className="h-5 w-20" />
-                    </TableCell>
-                    <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                      <BaseSkeleton className="h-5 w-12" />
-                    </TableCell>
-                    <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                      <div className="flex space-x-2">
-                        <BaseSkeleton className="h-8 w-8 rounded" />
-                        <BaseSkeleton className="h-8 w-8 rounded" />
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <DataTable columns={columns} data={[]} loading skeletonRows={5} />
           </div>
         </div>
       </div>
@@ -211,7 +208,6 @@ export default function HolidayTable() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">Holidays</h2>
         {role !== 'Employee' && (
@@ -219,115 +215,34 @@ export default function HolidayTable() {
             onClick={() => setShowAddModal(true)}
             className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 flex items-center space-x-2"
           >
-            <UserPlus className="h-5 w-5" />
-            <span>Add Holiday</span>
+            <span className="flex items-center gap-1.5">
+              <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4"></path></svg>
+              <span>Add Holiday</span>
+            </span>
           </button>
         )}
       </div>
 
-      {/* Table */}
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
-        <div className="overflow-x-auto">
-          <Table className="min-w-full divide-y divide-gray-200">
-            <TableHeader className="bg-gray-50">
-              <TableRow>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  #
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Holiday Name
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Holiday Date
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Day
-                </TableHead>
-                {role !== 'Employee' && (
-                  <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Actions
-                  </TableHead>
-                )}
-              </TableRow>
-            </TableHeader>
-            <TableBody className="bg-white divide-y divide-gray-200">
-              {holidays.map((holiday, index) => (
-                <TableRow key={holiday._id} className="hover:bg-gray-50">
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    {(currentPage - 1) * 10 + index + 1}
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    {holiday.name}
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {formatDate(holiday.date)}
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {formatDay(holiday.date)}
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                    {role !== 'Employee' && (
-                      <div className="flex space-x-2">
-                        <button
-                          onClick={() => handleEdit(holiday)}
-                          className="text-blue-600 hover:text-blue-900"
-                        >
-                          <Edit className="h-5 w-5" />
-                        </button>
-                        <button
-                          onClick={() => handleDelete(holiday._id)}
-                          className="text-red-600 hover:text-red-900"
-                        >
-                          <Trash2 className="h-5 w-5" />
-                        </button>
-                      </div>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      </div>
+      <DataTable
+        columns={columns}
+        data={holidays}
+        loading={false}
+        searchable
+        searchPlaceholder="Search holidays..."
+        sortable
+        pagination
+        pageSize={10}
+        pageSizes={[5, 10, 25, 50, 100]}
+        selectable={false}
+        stickyHeader
+        emptyTitle="No holidays found matching your search."
+        emptyDescription="Try adjusting your search criteria to find what you are looking for."
+        addable
+        addLabel={role !== 'Employee' ? 'Add Holiday' : 'Add Holiday'}
+        onAdd={() => { if (role !== 'Employee') setShowAddModal(true); }}
+      />
 
-      {totalPages > 1 && (
-        <Pagination>
-          <PaginationContent>
-            <PaginationItem>
-              <PaginationPrevious
-                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                className={currentPage === 1 ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-              />
-            </PaginationItem>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-              <PaginationItem key={page}>
-                <PaginationLink
-                  isActive={page === currentPage}
-                  onClick={() => setCurrentPage(page)}
-                  className="cursor-pointer"
-                >
-                  {page}
-                </PaginationLink>
-              </PaginationItem>
-            ))}
-            <PaginationItem>
-              <PaginationNext
-                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                className={currentPage === totalPages ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-              />
-            </PaginationItem>
-          </PaginationContent>
-        </Pagination>
-      )}
-
-      {holidays.length === 0 && (
-        <div className="text-center py-12">
-          <p className="text-gray-500">No holidays found matching your search.</p>
-        </div>
-      )}
-
-      {/* Add/Edit Modal */}
-      {showAddModal && (
+      {role !== 'Employee' && showAddModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
           <div className="bg-white rounded-lg p-6 w-full max-w-md">
             <h3 className="text-lg font-semibold mb-4">

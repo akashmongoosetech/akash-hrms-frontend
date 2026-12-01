@@ -1,21 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Edit, Trash2, Plus, Search, Eye, User, Calendar, AlertCircle } from 'lucide-react';
 import DeleteModal from '../../Common/DeleteModal';
 import toast from 'react-hot-toast';
-import { Button } from '../ui/button';
-import { formatDate } from '../../Common/Commonfunction';
-import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from '../ui/pagination';
-import { UniversalSkeleton, BaseSkeleton } from '../ui/skeleton';
-
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import DataTable from '@/components/common/DataTable';
+import type { DataTableColumn } from '@/components/common/DataTable';
 
 interface Employee {
   _id: string;
@@ -50,14 +38,12 @@ export default function TicketTable() {
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteTicketId, setDeleteTicketId] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
   const itemsPerPage = 10;
-
 
   useEffect(() => {
     fetchTickets(currentPage);
@@ -97,7 +83,6 @@ export default function TicketTable() {
 
       if (response.ok) {
         const data = await response.json();
-        // Filter only employees
         const employeesOnly = data.users.filter((user: any) => user.role === 'Employee');
         setEmployees(employeesOnly);
       }
@@ -129,110 +114,170 @@ export default function TicketTable() {
     setDeleteTicketId(null);
   };
 
-  const filteredTickets = tickets.filter(ticket => {
-    const needle = searchTerm.toLowerCase();
-    const titleHit = (ticket.title || '').toLowerCase().includes(needle);
-    const employeeName = ticket.employee ? `${ticket.employee.firstName} ${ticket.employee.lastName}`.toLowerCase() : '';
-    const employeeHit = employeeName.includes(needle);
-    return titleHit || employeeHit;
-  });
+  const getPriorityBadge = (priority: 'Low' | 'Medium' | 'High') => {
+    switch (priority) {
+      case 'High':
+        return 'bg-red-100 text-red-800 border-2 border-red-800';
+      case 'Medium':
+        return 'bg-yellow-100 text-yellow-800 border-2 border-yellow-800';
+      default:
+        return 'bg-green-100 text-green-800 border-2 border-green-800';
+    }
+  };
 
+  const columns: DataTableColumn<Ticket>[] = [
+    {
+      key: '#',
+      header: '#',
+      accessor: '_id',
+      sortable: false,
+      searchable: false,
+      width: 50,
+      render: (_value, _row, index) => (currentPage - 1) * itemsPerPage + index + 1,
+    },
+    {
+      key: 'title',
+      header: 'Title',
+      accessor: 'title',
+      searchable: true,
+      render: (_value, row) => (
+        <div className="text-sm font-medium text-gray-900">{row.title}</div>
+      ),
+    },
+    {
+      key: 'description',
+      header: 'Description',
+      accessor: 'description',
+      searchable: true,
+      render: (_value, row) => (
+        <div className="text-sm text-gray-500 truncate max-w-xs">{row.description}</div>
+      ),
+    },
+    {
+      key: 'employee',
+      header: 'Employee',
+      accessor: 'employee',
+      searchable: true,
+      render: (_value, row) => (
+        <div className="text-sm text-gray-900">
+          {row.employee ? `${row.employee.firstName} ${row.employee.lastName}` : 'No employee'}
+        </div>
+      ),
+    },
+    {
+      key: 'priority',
+      header: 'Priority',
+      accessor: 'priority',
+      searchable: true,
+      render: (_value, row) => (
+        <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getPriorityBadge(row.priority)}`}>
+          {row.priority}
+        </span>
+      ),
+    },
+    {
+      key: 'dueDate',
+      header: 'Due Date',
+      accessor: 'dueDate',
+      sortable: true,
+      type: 'date',
+    },
+    {
+      key: 'createdDate',
+      header: 'Created Date',
+      accessor: 'createdAt',
+      sortable: true,
+      type: 'date',
+    },
+    {
+      key: 'progress',
+      header: 'Progress',
+      accessor: 'currentProgress',
+      sortable: true,
+      render: (_value, row) => (
+        <div className="flex items-center space-x-2">
+          <div className="flex-1 bg-gray-200 rounded-full h-2">
+            <div
+              className="bg-blue-600 h-2 rounded-full transition-all duration-300"
+              style={{ width: `${row.currentProgress || 0}%` }}
+            ></div>
+          </div>
+          <span className="text-sm text-gray-600 min-w-[3rem]">
+            {row.currentProgress || 0}%
+          </span>
+        </div>
+      ),
+    },
+    {
+      key: 'dates',
+      header: 'Duration Due Date/Completion Date',
+      accessor: 'dueDate',
+      sortable: false,
+      render: (_value, row) => (
+        <div className="flex items-center space-x-2 text-sm gap-2 flex">
+          <span className="text-pink-800 bg-pink-100 border-2 border-pink-800 p-1 rounded">
+            {new Date(row.dueDate).toLocaleDateString()}
+          </span>
+          <span className="text-green-700 bg-green-100 border-2 border-green-800 p-1 rounded">
+            {(() => {
+              if (row.currentProgress === 100 && Array.isArray(row.progress) && row.progress.length > 0) {
+                const lastEntry = row.progress[row.progress.length - 1];
+                return new Date(lastEntry.date).toLocaleDateString();
+              }
+              return '--/--/--';
+            })()}
+          </span>
+        </div>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      type: 'actions',
+      sortable: false,
+      searchable: false,
+      width: 140,
+      render: (_value, row) => (
+        <div className="flex items-center space-x-2">
+          <button
+            onClick={() => navigate(`/tickets/view/${row._id}`)}
+            className="text-gray-600 hover:text-gray-900 p-1"
+            title="View"
+          >
+            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7m-13.5-3a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+          </button>
+          {localStorage.getItem('role') !== 'Employee' && (
+            <button
+              onClick={() => navigate(`/tickets/edit/${row._id}`)}
+              className="text-blue-600 hover:text-blue-900 p-1"
+              title="Edit"
+            >
+              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+            </button>
+          )}
+          {localStorage.getItem('role') !== 'Employee' && (
+            <button
+              onClick={() => handleDelete(row._id)}
+              className="text-red-600 hover:text-red-900 p-1"
+              title="Delete"
+            >
+              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+            </button>
+          )}
+        </div>
+      ),
+    },
+  ];
 
   if (loading) {
     return (
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
         <div className="flex justify-between items-center mb-6">
-          <BaseSkeleton className="h-6 w-20" />
-          <BaseSkeleton className="h-10 w-32" />
+          <div className="h-6 w-20 animate-pulse rounded-md bg-gray-200" />
+          <div className="h-10 w-32 animate-pulse rounded-md bg-gray-200" />
         </div>
-
         <div className="overflow-x-auto">
-          <Table className="min-w-full divide-y divide-gray-200">
-            <TableHeader className="bg-gray-50">
-              <TableRow>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-4" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-12" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-16" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-16" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-16" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-20" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-16" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-32" />
-                </TableHead>
-                <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  <BaseSkeleton className="h-4 w-14" />
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody className="bg-white divide-y divide-gray-200">
-              {Array.from({ length: 10 }, (_, rowIndex) => (
-                <TableRow key={rowIndex} className="hover:bg-gray-50">
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    <BaseSkeleton className="h-5 w-8" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap">
-                    <div className="text-sm font-medium text-gray-900">
-                      <BaseSkeleton className="h-4 w-24 mb-1" />
-                    </div>
-                    <div className="text-sm text-gray-500">
-                      <BaseSkeleton className="h-3 w-32" />
-                    </div>
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap">
-                    <div className="text-sm text-gray-900">
-                      <BaseSkeleton className="h-4 w-20 mb-1" />
-                    </div>
-                    <div className="text-sm text-gray-500">
-                      <BaseSkeleton className="h-3 w-24" />
-                    </div>
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap">
-                    <BaseSkeleton className="h-5 w-16" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    <BaseSkeleton className="h-5 w-16" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    <BaseSkeleton className="h-5 w-20" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap">
-                    <div className="flex items-center space-x-2">
-                      <div className="flex-1 bg-gray-200 rounded-full h-2">
-                        <BaseSkeleton className="h-2 w-12 rounded-full" />
-                      </div>
-                      <BaseSkeleton className="h-4 w-8" />
-                    </div>
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm gap-2 flex">
-                    <BaseSkeleton className="h-6 w-16" />
-                    <BaseSkeleton className="h-6 w-16" />
-                  </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                    <div className="flex items-center space-x-2">
-                      <BaseSkeleton className="h-8 w-8 rounded" />
-                      <BaseSkeleton className="h-8 w-8 rounded" />
-                      <BaseSkeleton className="h-8 w-8 rounded" />
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <DataTable columns={columns} data={[]} loading skeletonRows={5} />
         </div>
       </div>
     );
@@ -243,183 +288,36 @@ export default function TicketTable() {
       <div className="flex justify-between items-center mb-6">
         <h3 className="text-lg font-semibold text-gray-900">Tickets</h3>
         {localStorage.getItem('role') !== 'Employee' && (
-          <Button
+          <button
             onClick={() => navigate('/tickets/add')}
-            className="flex items-center space-x-2"
+            className="flex items-center space-x-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors"
           >
-            <Plus className="h-4 w-4" />
-            <span>Add Ticket</span>
-          </Button>
+            <span className="flex items-center gap-1.5">
+              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4"></path></svg>
+              <span>Add Ticket</span>
+            </span>
+          </button>
         )}
       </div>
 
-      <div className="overflow-x-auto">
-        <Table className="min-w-full divide-y divide-gray-200">
-          <TableHeader className="bg-gray-50">
-            <TableRow>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                #
-              </TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                Title
-              </TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                Employee
-              </TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                Priority
-              </TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                Due Date
-              </TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                Created Date
-              </TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                Progress
-              </TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                Duration Due Date/Completion Date
-              </TableHead>
-              <TableHead className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                Actions
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody className="bg-white divide-y divide-gray-200">
-            {filteredTickets.map((ticket, index) => (
-              <TableRow key={ticket._id} className="hover:bg-gray-50">
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                  {(currentPage - 1) * itemsPerPage + index + 1}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap">
-                  <div className="text-sm font-medium text-gray-900">{ticket.title}</div>
-                  <div className="text-sm text-gray-500 line-clamp-1 max-w-xs">{ticket.description}</div>
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap">
-                  <div className="text-sm text-gray-900">
-                    {ticket.employee ? `${ticket.employee.firstName} ${ticket.employee.lastName}` : 'No employee'}
-                  </div>
-                  <div className="text-sm text-gray-500">
-                    {ticket.employee?.email}
-                  </div>
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap">
-                  <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
-                    ticket.priority === 'High' ? 'bg-red-100 text-red-800 border-2 border-red-800' :
-                    ticket.priority === 'Medium' ? 'bg-yellow-100 text-yellow-800 border-2 border-yellow-800' :
-                    'bg-green-100 text-green-800 border-2 border-green-800'
-                  }`}>
-                    {/* <AlertCircle className="h-3 w-3 mr-1" /> */}
-                    {ticket.priority}
-                  </span>
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                  {formatDate(ticket.dueDate)}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                  {formatDate(ticket.createdAt)}
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap">
-                  <div className="flex items-center space-x-2">
-                    <div className="flex-1 bg-gray-200 rounded-full h-2">
-                      <div
-                        className="bg-blue-600 h-2 rounded-full transition-all duration-300"
-                        style={{ width: `${ticket.currentProgress || 0}%` }}
-                      ></div>
-                    </div>
-                    <span className="text-sm text-gray-600 min-w-[3rem]">
-                      {ticket.currentProgress || 0}%
-                    </span>
-                  </div>
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm gap-2 flex">
-                  <span className="text-pink-800 bg-pink-100 border-2 border-pink-800 p-1 rounded">
-                    {formatDate(ticket.dueDate)}
-                  </span>
-                  <span className="text-green-700 bg-green-100 border-2 border-green-800 p-1 rounded">
-                    {(() => {
-                      if (ticket.currentProgress === 100 && Array.isArray(ticket.progress) && ticket.progress.length > 0) {
-                        const lastEntry = ticket.progress[ticket.progress.length - 1];
-                        return formatDate(lastEntry.date);
-                      }
-                      return '--/--/--';
-                    })()}
-                  </span>
-                </TableCell>
-                <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                  <div className="flex items-center space-x-2">
-                    <Button
-                      onClick={() => navigate(`/tickets/view/${ticket._id}`)}
-                      variant="ghost"
-                      size="icon"
-                      title="View"
-                    >
-                      <Eye className="h-4 w-4" />
-                    </Button>
-                    {localStorage.getItem('role') !== 'Employee' && (
-                      <Button
-                        onClick={() => navigate(`/tickets/edit/${ticket._id}`)}
-                        variant="ghost"
-                        size="icon"
-                        title="Edit"
-                      >
-                        <Edit className="h-4 w-4" />
-                      </Button>
-                    )}
-                    {localStorage.getItem('role') !== 'Employee' && (
-                      <Button
-                        onClick={() => handleDelete(ticket._id)}
-                        variant="ghost"
-                        size="icon"
-                        title="Delete"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    )}
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+      <DataTable
+        columns={columns}
+        data={tickets}
+        loading={false}
+        searchable
+        searchPlaceholder="Search tickets..."
+        sortable
+        pagination
+        pageSize={10}
+        pageSizes={[5, 10, 25, 50, 100]}
+        selectable={false}
+        stickyHeader
+        emptyTitle="No tickets found"
+        emptyDescription="There are no tickets to display."
+      />
 
-      {filteredTickets.length === 0 && (
-        <div className="text-center py-8 text-gray-500">
-          {searchTerm ? 'No tickets found matching your search' : 'No tickets found'}
-        </div>
-      )}
-
-      {/* Pagination */}
-      {totalPages > 1 && (
-        <Pagination className="mt-6">
-          <PaginationContent>
-            <PaginationItem>
-              <PaginationPrevious
-                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                className={currentPage === 1 ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-              />
-            </PaginationItem>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-              <PaginationItem key={page}>
-                <PaginationLink
-                  onClick={() => setCurrentPage(page)}
-                  isActive={currentPage === page}
-                  className="cursor-pointer"
-                >
-                  {page}
-                </PaginationLink>
-              </PaginationItem>
-            ))}
-            <PaginationItem>
-              <PaginationNext
-                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                className={currentPage === totalPages ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
-              />
-            </PaginationItem>
-          </PaginationContent>
-        </Pagination>
+      {tickets.length === 0 && (
+        <div className="text-center py-8 text-gray-500">No tickets found</div>
       )}
 
       <DeleteModal
