@@ -356,7 +356,7 @@ export default function EventCalendar({ events, onEventClick, onEditEvent, onDel
     if (selectedFilter === 'Reports' && currentUserId) {
       // Employee selecting "Reports" - show current user's reports
       return reports
-        .filter(report => report.employee._id === currentUserId)
+        .filter(report => report.employee?._id === currentUserId)
         .map(report => ({
           _id: `report-${report._id}`,
           name: `${report.employee.firstName} ${report.employee.lastName}`,
@@ -369,7 +369,7 @@ export default function EventCalendar({ events, onEventClick, onEditEvent, onDel
       // Admin/SuperAdmin selecting specific employee - show that employee's reports
       const employeeId = selectedFilter.split(' - ')[1]; // Assuming format "Name - ID"
       return reports
-        .filter(report => report.employee._id === employeeId)
+        .filter(report => report.employee?._id === employeeId)
         .map(report => ({
           _id: `report-${report._id}`,
           name: `${report.employee.firstName} ${report.employee.lastName}`,
@@ -410,12 +410,12 @@ export default function EventCalendar({ events, onEventClick, onEditEvent, onDel
 
     if (selectedFilter === 'Reports' && currentUserId) {
       // Employee selecting "Reports" - show current user's leaves for all days
-      const userLeaves = leaves.filter(leave => leave.employee._id === currentUserId);
+      const userLeaves = leaves.filter(leave => leave.employee?._id === currentUserId);
       return userLeaves.flatMap(leave => generateLeaveEventsForPeriod(leave, true));
     } else if (selectedFilter !== 'All Events' && selectedFilter !== 'Reports') {
       // Admin/SuperAdmin selecting specific employee - show that employee's leaves for all days
       const employeeId = selectedFilter.split(' - ')[1];
-      const employeeLeaves = leaves.filter(leave => leave.employee._id === employeeId);
+      const employeeLeaves = leaves.filter(leave => leave.employee?._id === employeeId);
       return employeeLeaves.flatMap(leave => generateLeaveEventsForPeriod(leave, false));
     }
     // For "All Events", don't show any leaves
