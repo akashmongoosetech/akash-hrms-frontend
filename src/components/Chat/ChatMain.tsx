@@ -18,6 +18,11 @@ import {
   Loader2,
   Mail,
   CircleCheck,
+  Phone,
+  Video,
+  Mic,
+  MicOff,
+  VideoOff,
 } from 'lucide-react';
 import Icon from '../common/Icon';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -30,6 +35,7 @@ import {
 import { Bubble, BubbleContent, BubbleGroup } from '../ui/bubble';
 import { Marker, MarkerContent } from '../ui/marker';
 import { Avatar, AvatarFallback, AvatarImage } from '../ui/avatar';
+import { PresenceIndicator } from '../ui/presence-indicator';
 import toast from 'react-hot-toast';
 import MessageReactions from './MessageReactions';
 import ReactionToolbar from './ReactionToolbar';
@@ -37,6 +43,7 @@ import { QUICK_REACTION_EMOJI } from './reactionTypes';
 import type { MessageReaction } from './reactionTypes';
 import { useLongPress } from '../../hooks/useLongPress';
 import { useRecentEmojis } from '../../hooks/useRecentEmojis';
+import { useCall } from './Call/CallContext';
 
 interface User {
   _id: string;
@@ -167,6 +174,13 @@ const ChatMain: React.FC = () => {
     rect: DOMRect;
   } | null>(null);
 
+  // Real-time presence: userId -> { status, lastSeen }
+  const [presence, setPresence] = useState<Record<string, { status: 'online' | 'offline' | 'away' | 'busy' | 'dnd'; lastSeen: string | null }>>({});
+  // Users currently typing in the active conversation
+  const [typingUsers, setTypingUsers] = useState<string[]>([]);
+  // Message IDs confirmed delivered by the recipient
+  const [deliveredMessageIds, setDeliveredMessageIds] = useState<Set<string>>(new Set());
+
   const pendingReactionsRef = useRef<Set<string>>(new Set());
   const handledChatRequestRef = useRef<string | null>(null);
   const requestedFallbackRef = useRef<string | null>(null);
@@ -175,6 +189,7 @@ const ChatMain: React.FC = () => {
   const lastTapRef = useRef<{ messageId: string; at: number } | null>(null);
   const suppressClickRef = useRef(0);
   const doubleTapHandledAtRef = useRef(0);
+  const typingTimeoutRef = useRef<number | null>(null);
 
   useEffect(
     () => () => {
@@ -194,6 +209,8 @@ const ChatMain: React.FC = () => {
   const currentUserId = localStorage.getItem('userId');
   const currentUserName = localStorage.getItem('userName') || 'You';
   const { recents, remember } = useRecentEmojis(currentUserId);
+
+  const call = useCall();
 
   useEffect(() => {
     selectedUserIdRef.current = selectedUser?._id ?? null;
@@ -306,6 +323,27 @@ const ChatMain: React.FC = () => {
     fetchChatUsers();
   }, [fetchChatUsers]);
 
+  // Sync presence for all chat contacts so online/offline is rendered even for
+  // users who were already online before this tab connected.
+  const syncPresence = useCallback(() => {
+    if (!currentUserId || chatUsers.length === 0) return;
+    const userIds = chatUsers.map((u) => u._id);
+    socket.emit('chat:presence:sync', { userIds });
+  }, [chatUsers, currentUserId, socket]);
+
+  useEffect(() => {
+    syncPresence();
+  }, [syncPresence, chatUsers.length]);
+
+  // Re-sync presence whenever the socket (re)connects.
+  useEffect(() => {
+    const onConnect = () => syncPresence();
+    socket.on('connect', onConnect);
+    return () => {
+      socket.off('connect', onConnect);
+    };
+  }, [syncPresence]);
+
   // Opening a chat notification links to /chat?userId=<sender>. Select that
   // conversation automatically once the conversation list is available. The
   // last handled id is remembered so manually switching conversations is not
@@ -380,6 +418,16 @@ const ChatMain: React.FC = () => {
         setMessages(response.data.messages);
         if (document.visibilityState === 'visible') {
           markConversationAsRead(selectedUser._id);
+          // Mark incoming messages as delivered so the sender sees delivery ticks.
+          response.data.messages
+            .filter((msg) => msg.sender._id !== currentUserId)
+            .forEach((msg) => {
+              socket.emit('chat:message:delivered', {
+                messageId: msg._id,
+                readerId: currentUserId,
+                senderId: msg.sender._id,
+              });
+            });
         }
       } catch (error) {
         console.error('Error fetching messages:', error);
@@ -422,6 +470,12 @@ const ChatMain: React.FC = () => {
         // Only mark read when the tab is actually visible. A hidden Chat tab
         // must not swallow the notification/unread state.
         void markConversationAsRead(activeUserId).finally(fetchChatUsers);
+        // Confirm delivery to the sender.
+        socket.emit('chat:message:delivered', {
+          messageId: message._id,
+          readerId: currentUserId,
+          senderId: message.sender._id,
+        });
       } else {
         fetchChatUsers();
       }
@@ -502,12 +556,45 @@ const ChatMain: React.FC = () => {
       );
     };
 
+    const handlePresenceChange = (payload: {
+      userId: string;
+      isOnline: boolean;
+      status: string;
+      lastSeen: string | null;
+    }) => {
+      setPresence((prev) => ({
+        ...prev,
+        [payload.userId]: {
+          status: payload.isOnline ? (payload.status as 'online' | 'away' | 'busy' | 'dnd') : 'offline',
+          lastSeen: payload.lastSeen,
+        },
+      }));
+    };
+
+    const handleTypingStart = (payload: { senderId: string; conversationId: string }) => {
+      if (!selectedUser || payload.conversationId !== selectedUser._id) return;
+      setTypingUsers((prev) => (prev.includes(payload.senderId) ? prev : [...prev, payload.senderId]));
+    };
+
+    const handleTypingStop = (payload: { senderId: string; conversationId: string }) => {
+      if (!selectedUser || payload.conversationId !== selectedUser._id) return;
+      setTypingUsers((prev) => prev.filter((id) => id !== payload.senderId));
+    };
+
+    const handleMessageDelivered = (payload: { messageId: string; readerId: string }) => {
+      setDeliveredMessageIds((prev) => new Set([...prev, payload.messageId]));
+    };
+
     socket.on('newMessage', handleNewMessage);
     socket.on('chat:message:read', handleMessageRead);
     socket.on('chat:unread:update', handleUnreadUpdate);
     socket.on('chat:notifications:read', handleNotificationsRead);
     socket.on('messageDeleted', handleMessageDeleted);
     socket.on('messageReactionUpdated', handleReactionUpdated);
+    socket.on('user:presence:change', handlePresenceChange);
+    socket.on('chat:typing', handleTypingStart);
+    socket.on('chat:typing:stop', handleTypingStop);
+    socket.on('chat:message:delivered', handleMessageDelivered);
 
     return () => {
       socket.off('newMessage', handleNewMessage);
@@ -516,8 +603,12 @@ const ChatMain: React.FC = () => {
       socket.off('chat:notifications:read', handleNotificationsRead);
       socket.off('messageDeleted', handleMessageDeleted);
       socket.off('messageReactionUpdated', handleReactionUpdated);
+      socket.off('user:presence:change', handlePresenceChange);
+      socket.off('chat:typing', handleTypingStart);
+      socket.off('chat:typing:stop', handleTypingStop);
+      socket.off('chat:message:delivered', handleMessageDelivered);
     };
-  }, [currentUserId, fetchChatUsers, markConversationAsRead]);
+  }, [currentUserId, fetchChatUsers, markConversationAsRead, selectedUser]);
 
   // Debounced user search
   useEffect(() => {
@@ -574,6 +665,16 @@ const ChatMain: React.FC = () => {
     setSearchQuery('');
   };
 
+  const emitTypingStart = () => {
+    if (!selectedUser || !currentUserId) return;
+    socket.emit('chat:typing:start', { conversationId: selectedUser._id });
+    if (typingTimeoutRef.current) window.clearTimeout(typingTimeoutRef.current);
+    typingTimeoutRef.current = window.setTimeout(() => {
+      socket.emit('chat:typing:stop', { conversationId: selectedUser._id });
+      typingTimeoutRef.current = null;
+    }, 2000);
+  };
+
   const sendMessage = async () => {
     if ((!newMessage.trim() && !selectedFile) || !selectedUser || sending) return;
 
@@ -607,7 +708,13 @@ const ChatMain: React.FC = () => {
         read: false,
       };
 
-      setMessages(prev => [...prev, sentMessage]);
+      // The server emits `newMessage` while the HTTP request is still in
+      // flight, so the socket echo is usually already in the list. Append
+      // only when the id is genuinely new, otherwise React sees two children
+      // with the same key and the bubble renders twice.
+      setMessages(prev =>
+        prev.some(item => item._id === sentMessage._id) ? prev : [...prev, sentMessage],
+      );
       setNewMessage('');
       setSelectedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -1156,6 +1263,13 @@ const ChatMain: React.FC = () => {
                           >
                             {user.firstName} {user.lastName}
                           </p>
+                          <PresenceIndicator
+                            status={(presence[user._id]?.status as 'online' | 'offline' | 'away' | 'busy' | 'dnd') || 'offline'}
+                            lastSeen={presence[user._id]?.lastSeen ?? null}
+                            size="sm"
+                            showLabel={false}
+                            showLastSeen={false}
+                          />
                           <div className="flex shrink-0 flex-col items-end gap-1">
                             {user.lastMessageTime && (
                               <span className="text-[10px] font-medium text-slate-400">
@@ -1220,10 +1334,58 @@ const ChatMain: React.FC = () => {
                       )}
                       <span className="truncate">{selectedUser.email}</span>
                     </p>
+                    <div className="flex items-center gap-1 mt-0.5">
+                      <PresenceIndicator
+                        status={(presence[selectedUser._id]?.status as 'online' | 'offline' | 'away' | 'busy' | 'dnd') || 'offline'}
+                        lastSeen={presence[selectedUser._id]?.lastSeen ?? null}
+                        size="sm"
+                        showLabel
+                        showLastSeen
+                      />
+                      {typingUsers.includes(selectedUser._id) && (
+                        <span className="text-[10px] text-slate-500 italic">typing…</span>
+                      )}
+                    </div>
                   </div>
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      call.initiateCall(selectedUser._id, 'voice', {
+                        name: selectedUser.firstName + ' ' + selectedUser.lastName,
+                        photo: selectedUser.photo ?? null,
+                      });
+                    }}
+                    disabled={call.status !== 'idle'}
+                    aria-label="Start voice call"
+                    className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                      call.status !== 'idle'
+                        ? 'text-slate-400 hover:bg-slate-100 cursor-not-allowed'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <Phone className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      call.initiateCall(selectedUser._id, 'video', {
+                        name: selectedUser.firstName + ' ' + selectedUser.lastName,
+                        photo: selectedUser.photo ?? null,
+                      });
+                    }}
+                    disabled={call.status !== 'idle'}
+                    aria-label="Start video call"
+                    className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                      call.status !== 'idle'
+                        ? 'text-slate-400 hover:bg-slate-100 cursor-not-allowed'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <Video className="h-4 w-4" />
+                  </button>
                   {isSelectionMode ? (
                     <>
                       {selectedMessages.length > 0 && (
@@ -1575,6 +1737,8 @@ const ChatMain: React.FC = () => {
                                   <span className="ml-1 inline-flex items-center">
                                     {lastMessage.read ? (
                                       <CheckCheck className="h-3.5 w-3.5 text-blue-600" />
+                                    ) : deliveredMessageIds.has(lastMessage._id) ? (
+                                      <Check className="h-3.5 w-3.5 text-blue-500" />
                                     ) : (
                                       <Check className="h-3.5 w-3.5 text-slate-400" />
                                     )}
@@ -1647,7 +1811,10 @@ const ChatMain: React.FC = () => {
                   <textarea
                     ref={textareaRef}
                     value={newMessage}
-                    onChange={event => setNewMessage(event.target.value)}
+                    onChange={(event) => {
+                      setNewMessage(event.target.value);
+                      emitTypingStart();
+                    }}
                     onKeyDown={handleComposerKeyDown}
                     placeholder={`Message ${selectedUser.firstName}...`}
                     rows={1}
@@ -1854,6 +2021,9 @@ const ChatMain: React.FC = () => {
         }}
         onClose={closeReactionToolbar}
       />
+
+      {/* Call overlays are rendered globally by CallProvider (Layout), so an
+          incoming call rings on every page, not just this one. */}
     </div>
   );
 };

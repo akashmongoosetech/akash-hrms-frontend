@@ -6,6 +6,7 @@ import Toaster from "./Toaster";
 import { usePushNotifications } from "../../hooks/usePushNotifications";
 import socket, { connectSocket, disconnectSocket } from "../../utils/socket";
 import { SidebarProvider, useSidebar } from "../ui/sidebar";
+import { CallProvider } from "../Chat/Call/CallContext";
 
 interface DashboardPreferences {
   projects: boolean;
@@ -147,22 +148,25 @@ export default function Layout() {
 
   return (
     <LayoutContext.Provider value={{ dashboardPreferences, updateDashboardPreferences }}>
-      <SidebarProvider
-        style={
-          {
-            '--sidebar-width': '16rem',
-            '--sidebar-width-mobile': '18rem',
-          } as React.CSSProperties
-        }
-      >
-        <LeftSidebar />
+      {/* Global call state: rings on every page, one socket listener set. */}
+      <CallProvider>
+        <SidebarProvider
+          style={
+            {
+              '--sidebar-width': '16rem',
+              '--sidebar-width-mobile': '18rem',
+            } as React.CSSProperties
+          }
+        >
+          <LeftSidebar />
 
-        <AppContent>
-          <Outlet />
-        </AppContent>
+          <AppContent>
+            <Outlet />
+          </AppContent>
 
-        <Toaster />
-      </SidebarProvider>
+          <Toaster />
+        </SidebarProvider>
+      </CallProvider>
     </LayoutContext.Provider>
   );
 }
