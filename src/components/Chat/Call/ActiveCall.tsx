@@ -5,12 +5,13 @@ import {
   Video as VideoIcon,
   VideoOff,
   Phone,
+  Volume1,
   Volume2,
-  VolumeX,
   SwitchCamera,
 } from 'lucide-react';
 import { PresenceIndicator } from '../../ui/presence-indicator';
 import { Avatar, AvatarFallback, AvatarImage } from '../../ui/avatar';
+import type { DeviceClass } from './audioOutput';
 
 export interface ActiveCallProps {
   isOpen: boolean;
@@ -36,8 +37,14 @@ export interface ActiveCallProps {
   connectionState?: RTCPeerConnectionState | null;
   isMuted: boolean;
   isVideoOff: boolean;
-  /** Speaker (remote output) is muted when true. */
-  isSpeakerOff: boolean;
+  /** Local output mode: 'on' = loudspeaker selected, 'off' = default. */
+  speakerMode: 'on' | 'off';
+  /** True only when output switching is meaningful and supported here. */
+  speakerCanSwitch: boolean;
+  /** Detected device class (desktop/laptop/phone/tablet). */
+  deviceClass: DeviceClass;
+  /** The browser blocked remote playback — show the "Enable sound" unlock. */
+  autoplayBlocked: boolean;
   /** False once we know the device has no second camera. */
   canSwitchCamera?: boolean;
   localStream: MediaStream | null;
@@ -45,6 +52,12 @@ export interface ActiveCallProps {
   onToggleAudio: () => void;
   onToggleVideo: () => void;
   onToggleSpeaker: () => void;
+  /** Registers the live remote media element for output routing. */
+  onRegisterRemoteMedia: (el: HTMLMediaElement | null) => void;
+  /** Called when el.play() rejects under an autoplay policy. */
+  onAutoplayBlocked: () => void;
+  /** Called when el.play() succeeds (often after a user gesture). */
+  onAutoplayResumed: () => void;
   onSwitchCamera: () => void;
   onEndCall: () => void;
   onClose: () => void;
@@ -69,13 +82,19 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({
   connectionState,
   isMuted,
   isVideoOff,
-  isSpeakerOff,
+  speakerMode,
+  speakerCanSwitch,
+  deviceClass,
+  autoplayBlocked,
   canSwitchCamera,
   localStream,
   remoteStream,
   onToggleAudio,
   onToggleVideo,
   onToggleSpeaker,
+  onRegisterRemoteMedia,
+  onAutoplayBlocked,
+  onAutoplayResumed,
   onSwitchCamera,
   onEndCall,
   onClose,
@@ -88,19 +107,55 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({
   // Callback refs: the local preview is conditionally rendered (only while a
   // live video track exists), so a plain effect keyed on `localStream` could
   // mount the element after the effect already ran and leave srcObject empty.
-  const attachRemote = useCallback((el: HTMLVideoElement | null) => {
-    videoElRef.current = el;
-    if (el) el.srcObject = remoteStream ?? null;
-  }, [remoteStream]);
+  //
+  // Autoplay: every attach runs an explicit play() so a policy rejection is
+  // caught and surfaced ("Enable sound" unlock) instead of leaving the peer
+  // silently muted (Section 15 req. D).
+  const tryPlay = useCallback(
+    (el: HTMLMediaElement | null) => {
+      if (!el) return;
+      let pending: Promise<void> | undefined;
+      try {
+        pending = el.play();
+      } catch {
+        onAutoplayBlocked();
+        return;
+      }
+      if (pending && typeof pending.then === 'function') {
+        pending.then(() => onAutoplayResumed()).catch(() => onAutoplayBlocked());
+      }
+    },
+    [onAutoplayBlocked, onAutoplayResumed],
+  );
+
+  const attachRemote = useCallback(
+    (el: HTMLVideoElement | null) => {
+      videoElRef.current = el;
+      if (el) {
+        el.srcObject = remoteStream ?? null;
+        onRegisterRemoteMedia(el);
+        tryPlay(el);
+      } else {
+        onRegisterRemoteMedia(null);
+      }
+    },
+    [remoteStream, onRegisterRemoteMedia, tryPlay],
+  );
 
   // Voice calls have no <video> element, so the remote audio track needs its
   // own element — otherwise the peer is muted for the whole call.
   const attachRemoteAudio = useCallback(
     (el: HTMLAudioElement | null) => {
       audioElRef.current = el;
-      if (el) el.srcObject = remoteStream ?? null;
+      if (el) {
+        el.srcObject = remoteStream ?? null;
+        onRegisterRemoteMedia(el);
+        tryPlay(el);
+      } else {
+        onRegisterRemoteMedia(null);
+      }
     },
-    [remoteStream],
+    [remoteStream, onRegisterRemoteMedia, tryPlay],
   );
 
   const attachLocal = useCallback(
@@ -111,13 +166,29 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({
     [localStream],
   );
 
+  // Gesture unlock for a browser-blocked remote stream.
+  const handleEnableSound = useCallback(() => {
+    [audioElRef.current, videoElRef.current].forEach((el) => {
+      if (!el) return;
+      try {
+        const pending = el.play();
+        if (pending && typeof pending.then === 'function') {
+          pending.then(() => onAutoplayResumed()).catch(() => undefined);
+        }
+      } catch {
+        // keep the unlock prompt visible until a play() actually succeeds
+      }
+    });
+  }, [onAutoplayResumed]);
+
   useEffect(() => {
     return () => {
       if (videoElRef.current) videoElRef.current.srcObject = null;
       if (localElRef.current) localElRef.current.srcObject = null;
       if (audioElRef.current) audioElRef.current.srcObject = null;
+      onRegisterRemoteMedia(null);
     };
-  }, []);
+  }, [onRegisterRemoteMedia]);
 
   if (!isOpen) return null;
 
@@ -151,12 +222,25 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({
       ? `${statusLabel}${connectionState ? ` (${connectionState})` : ''}`
       : statusLabel;
 
+  // Speaker control visibility (Section 15 req. E, "no fake switching"):
+  // mobile/tablet always shows the button (disabled when the browser has no
+  // output-routing API); desktop/laptop shows it ONLY when switching is
+  // meaningful (setSinkId + >= 2 physical outputs). 'unknown' behaves like
+  // mobile so the control is never silently missing.
+  const isMobileLike =
+    deviceClass === 'phone' || deviceClass === 'tablet' || deviceClass === 'unknown';
+  const showSpeakerControl = isMobileLike || speakerCanSwitch;
+  const speakerState: 'on' | 'off' | 'unsupported' = speakerCanSwitch
+    ? speakerMode
+    : 'unsupported';
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4"
       onClick={onClose}
       data-testid="active-call-overlay"
       data-call-status={status}
+      data-device-class={deviceClass}
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -221,14 +305,13 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({
 
         <div className="relative aspect-video rounded-xl overflow-hidden bg-slate-900 mb-6">
           {callType === 'voice' && remoteStream && (
-            <audio ref={attachRemoteAudio} autoPlay muted={isSpeakerOff} data-testid="remote-audio" />
+            <audio ref={attachRemoteAudio} autoPlay data-testid="remote-audio" />
           )}
           {showVideo && remoteStream ? (
             <video
               ref={attachRemote}
               autoPlay
               playsInline
-              muted={isSpeakerOff}
               className="w-full h-full object-cover"
               data-testid="remote-video"
             />
@@ -248,6 +331,16 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({
               muted
               className="absolute right-3 bottom-3 w-24 h-24 rounded-lg border border-white/50 bg-black object-cover"
             />
+          )}
+          {autoplayBlocked && !isTerminal && remoteStream && (
+            <button
+              type="button"
+              onClick={handleEnableSound}
+              data-testid="enable-sound"
+              className="absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full bg-slate-900/85 px-4 py-2 text-sm font-medium text-white transition hover:bg-slate-900"
+            >
+              Enable sound
+            </button>
           )}
         </div>
 
@@ -280,19 +373,41 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({
                 {isVideoOff ? <VideoOff className="h-5 w-5" /> : <VideoIcon className="h-5 w-5" />}
               </button>
             )}
-            <button
-              type="button"
-              onClick={onToggleSpeaker}
-              aria-label={isSpeakerOff ? 'Turn speaker on' : 'Turn speaker off'}
-              data-testid="toggle-speaker"
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition ${
-                isSpeakerOff
-                  ? 'bg-red-50 text-red-600 hover:bg-red-100'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              {isSpeakerOff ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
-            </button>
+            {showSpeakerControl && (
+              <button
+                type="button"
+                onClick={onToggleSpeaker}
+                disabled={!speakerCanSwitch}
+                aria-label={
+                  speakerState === 'unsupported'
+                    ? 'Speaker switching unavailable'
+                    : speakerMode === 'on'
+                      ? 'Turn speaker off'
+                      : 'Turn speaker on'
+                }
+                title={
+                  speakerState === 'unsupported'
+                    ? "Speaker switching isn't supported by this browser"
+                    : undefined
+                }
+                data-testid="toggle-speaker"
+                data-speaker-state={speakerState}
+                data-speaker-mode={speakerMode}
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition ${
+                  speakerState === 'unsupported'
+                    ? 'cursor-not-allowed bg-slate-100 text-slate-400 opacity-60'
+                    : speakerMode === 'on'
+                      ? 'bg-blue-600 text-white hover:bg-blue-700'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {speakerMode === 'on' && speakerCanSwitch ? (
+                  <Volume2 className="h-5 w-5" />
+                ) : (
+                  <Volume1 className="h-5 w-5" />
+                )}
+              </button>
+            )}
             {callType === 'video' && canSwitchCamera && (
               <button
                 type="button"

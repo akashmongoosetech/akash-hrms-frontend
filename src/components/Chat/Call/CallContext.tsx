@@ -12,6 +12,15 @@ import API from '../../../utils/api';
 import { IncomingCall } from './IncomingCall';
 import { ActiveCall } from './ActiveCall';
 import { startRingtone, startRingback, stopCallAudio } from './ringtone';
+import {
+  applySink,
+  detectDeviceClass,
+  EMPTY_OUTPUT_SUPPORT,
+  pickLoudspeakerSink,
+  probeOutputSupport,
+  type DeviceClass,
+  type OutputSupport,
+} from './audioOutput';
 
 // ---------------------------------------------------------------------------
 // Global call state.
@@ -33,6 +42,12 @@ import { startRingtone, startRingback, stopCallAudio } from './ringtone';
 // ---------------------------------------------------------------------------
 
 export type CallType = 'voice' | 'video';
+/**
+ * Local speaker/output mode for the CURRENT call only:
+ * 'off' = the device's normal call output (also the desktop default),
+ * 'on'  = loudspeaker-class output. Never sent over the socket.
+ */
+export type SpeakerMode = 'on' | 'off';
 export type CallStatus =
   | 'idle'
   | 'calling'
@@ -95,7 +110,14 @@ interface CallContextValue {
   remoteStream: MediaStream | null;
   isMuted: boolean;
   isVideoOff: boolean;
-  isSpeakerOff: boolean;
+  /** Local output mode: 'on' = loudspeaker, 'off' = normal call output. */
+  speakerMode: SpeakerMode;
+  /** Probed output-routing capability for this device/browser. */
+  speakerSupport: OutputSupport;
+  /** Best-effort device class (never user-agent-only). */
+  deviceClass: DeviceClass;
+  /** True while the browser is blocking remote audio (autoplay policy). */
+  autoplayBlocked: boolean;
   /** False once we learn the device has no second camera to switch to. */
   canSwitchCamera: boolean;
   initiateCall: (
@@ -109,7 +131,14 @@ interface CallContextValue {
   closeCall: () => void;
   toggleAudio: () => void;
   toggleVideo: () => void;
+  /** Route remote audio to loudspeaker / back — LOCAL only, no socket. */
   toggleSpeaker: () => void;
+  /** ActiveCall registers its live remote <audio>/<video> element here. */
+  registerRemoteMedia: (el: HTMLMediaElement | null) => void;
+  /** Autoplay was blocked for the remote element — show the unlock UI. */
+  onAutoplayBlocked: () => void;
+  /** Playback succeeded (often after a user gesture) — clear the prompt. */
+  onAutoplayResumed: () => void;
   switchCamera: () => Promise<void>;
 }
 
@@ -135,7 +164,10 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [remoteStream, setRemoteStreamState] = useState<MediaStream | null>(null);
   const [isMuted, setIsMuted] = useState(false);
   const [isVideoOff, setIsVideoOff] = useState(false);
-  const [isSpeakerOff, setIsSpeakerOff] = useState(false);
+  const [speakerMode, setSpeakerModeState] = useState<SpeakerMode>('off');
+  const [speakerSupport, setSpeakerSupportState] = useState<OutputSupport>(EMPTY_OUTPUT_SUPPORT);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [deviceClass] = useState<DeviceClass>(() => detectDeviceClass());
   const [canSwitchCamera, setCanSwitchCamera] = useState(true);
 
   // Refs mirror the values the socket handlers need so those handlers can be
@@ -151,6 +183,16 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const remoteDescriptionSetRef = useRef(false);
   const durationTimerRef = useRef<number | null>(null);
   const hadConnectionRef = useRef(false);
+
+  // --- Smart speaker bookkeeping (Section 15, strictly LOCAL per device) ---
+  /** Mirrors speakerMode for socket-free callbacks. */
+  const speakerModeRef = useRef<SpeakerMode>('off');
+  /** Last probed output capability (devicechange may refresh it). */
+  const speakerSupportRef = useRef<OutputSupport>(EMPTY_OUTPUT_SUPPORT);
+  /** Sink id of the loudspeaker-class device picked at probe time. */
+  const loudspeakerSinkRef = useRef<string | null>(null);
+  /** The live remote <audio>/<video> element registered by ActiveCall. */
+  const remoteMediaRef = useRef<HTMLMediaElement | null>(null);
 
   // --- Reliability bookkeeping (ICE restart / reconnect grace period) ---
   /** True while THIS tab placed the call (only the caller may send offers). */
@@ -239,7 +281,15 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setConnectionState(null);
     setIsMuted(false);
     setIsVideoOff(false);
-    setIsSpeakerOff(false);
+    // Speaker state is per-call: reset it and drop the element registry so
+    // a later call never inherits a stale sink or an autoplay prompt.
+    speakerModeRef.current = 'off';
+    setSpeakerModeState('off');
+    speakerSupportRef.current = EMPTY_OUTPUT_SUPPORT;
+    setSpeakerSupportState(EMPTY_OUTPUT_SUPPORT);
+    loudspeakerSinkRef.current = null;
+    remoteMediaRef.current = null;
+    setAutoplayBlocked(false);
     setCanSwitchCamera(true);
     clearDisconnectGraceTimer();
     clearIceRestartConfirmTimer();
@@ -894,11 +944,67 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   /**
-   * Speaker control: mutes/unmutes the REMOTE media element (the local
-   * preview is always muted so it can never feed back into the call).
-   * Works on every device — it is an element-level toggle, not a route.
+   * Speaker control: routes the REMOTE audio to a different OUTPUT device
+   * with HTMLMediaElement.setSinkId() (Section 15). This is a LOCAL,
+   * per-participant preference — it never emits a socket event (the peer's
+   * speaker is untouched) and never touches the local microphone tracks.
+   *
+   *  'off' = the device's default / normal call output (the desktop
+   *          default too, where remote audio just plays on the speakers);
+   *  'on'  = the loudspeaker-class sink picked at probe time.
+   *
+   * The UI updates immediately; if the browser/OS refuses the route we
+   * revert to OFF and mark the capability unsupported instead of showing a
+   * fake ON state.
    */
-  const toggleSpeaker = useCallback(() => setIsSpeakerOff((previous) => !previous), []);
+  const toggleSpeaker = useCallback(() => {
+    if (!speakerSupportRef.current.canSwitch) return; // control is disabled
+    const next: SpeakerMode = speakerModeRef.current === 'on' ? 'off' : 'on';
+    speakerModeRef.current = next;
+    setSpeakerModeState(next); // immediate visual feedback (req. E)
+
+    const element = remoteMediaRef.current;
+    if (!element) return;
+
+    if (next === 'off') {
+      // '' restores the user agent's default audio output.
+      void applySink(element, '');
+      return;
+    }
+
+    const sink = loudspeakerSinkRef.current;
+    if (!sink) {
+      speakerModeRef.current = 'off';
+      setSpeakerModeState('off');
+      return;
+    }
+    void applySink(element, sink).then((result) => {
+      if (result !== 'ok' && speakerModeRef.current === 'on') {
+        speakerModeRef.current = 'off';
+        setSpeakerModeState('off');
+        const degraded: OutputSupport = { ...speakerSupportRef.current, canSwitch: false };
+        speakerSupportRef.current = degraded;
+        setSpeakerSupportState(degraded);
+      }
+    });
+  }, []);
+
+  /**
+   * ActiveCall hands us the live remote media element so the current
+   * speaker mode can be (re)applied whenever it mounts or remounts
+   * (voice <-> video, stream swap). Local only — no socket involved.
+   */
+  const registerRemoteMedia = useCallback((element: HTMLMediaElement | null) => {
+    remoteMediaRef.current = element;
+    if (!element) return;
+    if (speakerModeRef.current === 'on' && speakerSupportRef.current.canSwitch) {
+      const sink = loudspeakerSinkRef.current;
+      if (sink) void applySink(element, sink);
+    }
+  }, []);
+
+  const handleAutoplayBlocked = useCallback(() => setAutoplayBlocked(true), []);
+  const handleAutoplayResumed = useCallback(() => setAutoplayBlocked(false), []);
 
   /**
    * Flip to the other camera where the device supports it, then hand the new
@@ -961,6 +1067,38 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  // The active-call overlay is on screen for every status except idle and
+  // ringing (TERMINAL_STATUSES + calling/connecting/connected).
+  const showActive = status !== 'idle' && status !== 'ringing';
+
+  // Probe audio-output capability while the active-call UI is visible, and
+  // again whenever devices change (headphones plugged in mid-call, etc.).
+  useEffect(() => {
+    if (!showActive) return;
+    let cancelled = false;
+    const probe = async () => {
+      const support = await probeOutputSupport();
+      if (cancelled) return;
+      speakerSupportRef.current = support;
+      loudspeakerSinkRef.current = support.canSwitch ? pickLoudspeakerSink(support.outputs) : null;
+      setSpeakerSupportState(support);
+    };
+    void probe();
+    const media: MediaDevices | undefined = navigator.mediaDevices;
+    const onDeviceChange = () => {
+      void probe();
+    };
+    if (media && typeof media.addEventListener === 'function') {
+      media.addEventListener('devicechange', onDeviceChange);
+    }
+    return () => {
+      cancelled = true;
+      if (media && typeof media.removeEventListener === 'function') {
+        media.removeEventListener('devicechange', onDeviceChange);
+      }
+    };
+  }, [showActive]);
+
   // Release everything if the provider unmounts (logout / route teardown).
   useEffect(
     () => () => {
@@ -984,7 +1122,10 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       remoteStream,
       isMuted,
       isVideoOff,
-      isSpeakerOff,
+      speakerMode,
+      speakerSupport,
+      deviceClass,
+      autoplayBlocked,
       canSwitchCamera,
       initiateCall,
       acceptCall,
@@ -994,6 +1135,9 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       toggleAudio,
       toggleVideo,
       toggleSpeaker,
+      registerRemoteMedia,
+      onAutoplayBlocked: handleAutoplayBlocked,
+      onAutoplayResumed: handleAutoplayResumed,
       switchCamera,
     }),
     [
@@ -1008,7 +1152,10 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       remoteStream,
       isMuted,
       isVideoOff,
-      isSpeakerOff,
+      speakerMode,
+      speakerSupport,
+      deviceClass,
+      autoplayBlocked,
       canSwitchCamera,
       initiateCall,
       acceptCall,
@@ -1018,13 +1165,14 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       toggleAudio,
       toggleVideo,
       toggleSpeaker,
+      registerRemoteMedia,
+      handleAutoplayBlocked,
+      handleAutoplayResumed,
       switchCamera,
     ],
   );
 
   const showIncoming = status === 'ringing' && peer !== null;
-  const showActive =
-    status !== 'idle' && status !== 'ringing' && TERMINAL_STATUSES.concat(['calling', 'connecting', 'connected']).includes(status);
 
   return (
     <CallContext.Provider value={value}>
@@ -1054,13 +1202,19 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           connectionState={connectionState}
           isMuted={isMuted}
           isVideoOff={isVideoOff}
-          isSpeakerOff={isSpeakerOff}
+          speakerMode={speakerMode}
+          speakerCanSwitch={speakerSupport.canSwitch}
+          deviceClass={deviceClass}
+          autoplayBlocked={autoplayBlocked}
           canSwitchCamera={canSwitchCamera}
           localStream={localStream}
           remoteStream={remoteStream}
           onToggleAudio={toggleAudio}
           onToggleVideo={toggleVideo}
           onToggleSpeaker={toggleSpeaker}
+          onRegisterRemoteMedia={registerRemoteMedia}
+          onAutoplayBlocked={handleAutoplayBlocked}
+          onAutoplayResumed={handleAutoplayResumed}
           onSwitchCamera={switchCamera}
           onEndCall={endCall}
           onClose={resetToIdle}

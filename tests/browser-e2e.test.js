@@ -25,7 +25,7 @@ const path = require('path');
 const backendDir = path.join(__dirname, '..', '..', 'akash-hrms-backend');
 const frontendDir = path.join(__dirname, '..');
 
-const { chromium } = require(path.join(frontendDir, 'node_modules', 'playwright'));
+const { chromium, devices } = require(path.join(frontendDir, 'node_modules', 'playwright'));
 const jwt = require(path.join(backendDir, 'node_modules', 'jsonwebtoken'));
 const fs = require('fs');
 
@@ -95,6 +95,105 @@ const installPcProbe = (ctx) =>
     };
     window.RTCPeerConnection.prototype = Orig.prototype;
   });
+
+// ---------------------------------------------------------------------------
+// Section 15 helpers: smart speaker / audio output management.
+// ---------------------------------------------------------------------------
+
+/** Force UA-CH off so device detection must use the UA/viewport fallback. */
+const stripUserAgentData = (ctx) =>
+  ctx.addInitScript(() => {
+    try {
+      Object.defineProperty(navigator, 'userAgentData', {
+        get: () => undefined,
+        configurable: true,
+      });
+    } catch {
+      /* already absent */
+    }
+  });
+
+/**
+ * Make output switching "meaningful": fake audiooutput devices plus a
+ * recording setSinkId(), so tests can assert exactly which sink each
+ * toggle applies without needing real hardware.
+ */
+const installSinkProbe = (ctx, outputs) =>
+  ctx.addInitScript((fakeOutputs) => {
+    window.__sinkLog = [];
+    const media = navigator.mediaDevices;
+    if (media && typeof media.enumerateDevices === 'function') {
+      const origEnum = media.enumerateDevices.bind(media);
+      media.enumerateDevices = async () => {
+        const devs = await origEnum();
+        const inputs = devs.filter((d) => d.kind !== 'audiooutput');
+        return [
+          ...inputs,
+          ...fakeOutputs.map((o) => ({ ...o, kind: 'audiooutput', groupId: 'fake-group' })),
+        ];
+      };
+    }
+    Object.defineProperty(HTMLMediaElement.prototype, 'setSinkId', {
+      configurable: true,
+      writable: true,
+      value: function setSinkId(id) {
+        window.__sinkLog.push(String(id));
+        return Promise.resolve();
+      },
+    });
+  }, outputs);
+
+/** Simulate a platform with NO output-routing API (Android, old iOS). */
+const removeSinkIdApi = (ctx) =>
+  ctx.addInitScript(() => {
+    try {
+      delete HTMLMediaElement.prototype.setSinkId;
+    } catch {
+      /* non-configurable: leave it alone */
+    }
+  });
+
+/**
+ * Block exactly one explicit play() after the flag is raised — a strict
+ * autoplay policy. Later play() calls succeed (the gesture unlock path).
+ */
+const installPlayBlocker = (ctx) =>
+  ctx.addInitScript(() => {
+    window.__blockPlay = false;
+    const origPlay = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function play(...args) {
+      if (window.__blockPlay) {
+        window.__blockPlay = false;
+        return Promise.reject(new DOMException('play() blocked by autoplay policy', 'NotAllowedError'));
+      }
+      return origPlay.apply(this, args);
+    };
+  });
+
+/** Two real-ish outputs so desktop switching counts as "meaningful". */
+const DESKTOP_OUTPUTS = [
+  { deviceId: 'default', label: 'Default' },
+  { deviceId: 'fake-speakers', label: 'Speakers (Realtek(R) Audio)' },
+  { deviceId: 'fake-headphones', label: 'Headphones' },
+];
+
+/** iPhone-style outputs: a loudspeaker distinct from the default route. */
+const IPHONE_OUTPUTS = [
+  { deviceId: 'default', label: 'Default' },
+  { deviceId: 'ios-speaker', label: 'Speaker' },
+  { deviceId: 'ios-headphones', label: 'Headphones' },
+];
+
+/**
+ * Resolve a Playwright device descriptor by key predicate and strip the
+ * `defaultBrowserType` field (the wrong browser rejects that option).
+ */
+const deviceDescriptor = (predicate) => {
+  const key = Object.keys(devices).find(predicate);
+  if (!key) throw new Error('Playwright device descriptor not found');
+  const { defaultBrowserType, ...rest } = devices[key];
+  return rest;
+};
 
 /** Poll a page-side expression until `isReady(value)` returns true. */
 const poll = async (page, fn, arg, timeoutMs = 20000, intervalMs = 300, isReady = (v) => !!v) => {
@@ -166,6 +265,11 @@ const remoteMediaReport = () => {
   seedAuth(ctxB, RECEIVER);
   installPcProbe(ctxA);
   installPcProbe(ctxB);
+  // Section 15: context A gets fake multi-output routing (so desktop
+  // switching counts as meaningful and sink calls are recorded) plus a
+  // play() blocker for the autoplay-unlock path.
+  installSinkProbe(ctxA, DESKTOP_OUTPUTS);
+  installPlayBlocker(ctxA);
 
   const pageA = await ctxA.newPage();
   const pageB = await ctxB.newPage();
@@ -306,6 +410,11 @@ const remoteMediaReport = () => {
     // 5. Accept -> real WebRTC connection
     // ---------------------------------------------------------------------
     console.log('\n-- accept + WebRTC connect (voice) --');
+    // Raise a strict autoplay policy on the caller right before the remote
+    // stream attaches: the app must surface its "Enable sound" unlock.
+    await pageA.evaluate(() => {
+      window.__blockPlay = true;
+    });
     await pageB.getByRole('button', { name: 'Accept call' }).click();
 
     const aConnected = await poll(pageA, remoteMediaReport, null, 40000, 300, whenConnected);
@@ -337,6 +446,45 @@ const remoteMediaReport = () => {
     const bAudio = bConnected && bConnected.audios.find((x) => x.src && x.a > 0);
     check('caller receives a live remote audio track', !!aAudio, JSON.stringify(aConnected && aConnected.audios));
     check('receiver receives a live remote audio track', !!bAudio, JSON.stringify(bConnected && bConnected.audios));
+
+    // Autoplay handling (Section 15 req. D): the blocked play() must surface
+    // the unlock prompt, and one real gesture must restore playback.
+    const unlockPrompt = pageA.locator('[data-testid="enable-sound"]');
+    const blockedShown = await unlockPrompt
+      .waitFor({ timeout: 20000 })
+      .then(() => true)
+      .catch(() => false);
+    check('blocked autoplay surfaces the "Enable sound" unlock prompt', !!blockedShown);
+    if (blockedShown) {
+      await unlockPrompt.click();
+      const promptCleared = await poll(
+        pageA,
+        () => document.querySelector('[data-testid="enable-sound"]') === null,
+        null,
+        10000,
+        300,
+        (v) => v === true,
+      );
+      check('gesture unlock clears the "Enable sound" prompt', !!promptCleared);
+    } else {
+      check('gesture unlock clears the "Enable sound" prompt', false, 'prompt never appeared');
+    }
+    const aVoicePlaying = await poll(
+      pageA,
+      () => {
+        const el = document.querySelector('[data-testid="remote-audio"]');
+        return el ? { paused: el.paused, muted: el.muted, ready: el.readyState } : null;
+      },
+      null,
+      15000,
+      300,
+      (v) => !!(v && v.paused === false && v.muted === false && v.ready >= 2),
+    );
+    check(
+      'desktop voice call: remote audio plays UNMUTED through the default speaker',
+      !!aVoicePlaying,
+      JSON.stringify(aVoicePlaying),
+    );
 
     // Accepting must silence BOTH tones — no background ringing allowed.
     const silentB = await poll(
@@ -502,9 +650,9 @@ const remoteMediaReport = () => {
     );
 
     // -----------------------------------------------------------------
-    // Speaker control + switch camera (req. 6) on the live video call
+    // Smart speaker (Section 15) + switch camera on the live video call
     // -----------------------------------------------------------------
-    console.log('\n-- speaker + switch camera --');
+    console.log('\n-- speaker routing + switch camera --');
     const peerRoleBadge = await pageA
       .locator('[data-testid="active-peer-role"]')
       .first()
@@ -516,19 +664,99 @@ const remoteMediaReport = () => {
       String(peerRoleBadge),
     );
 
-    await pageA.getByRole('button', { name: 'Turn speaker off' }).click();
-    await pageA.waitForTimeout(400);
-    const speakerOff = await pageA.evaluate(
-      () => document.querySelector('[data-testid="remote-video"]')?.muted ?? null,
-    );
-    check('speaker off mutes the remote media element', speakerOff === true, String(speakerOff));
+    // Context A runs with fake multi-output support, so the desktop control
+    // must be visible and must change the REAL sink — never mute the media.
+    const speakerBtnA = pageA.locator('[data-testid="toggle-speaker"]');
+    const speakerVisibleA = (await speakerBtnA.count()) > 0;
+    check('desktop speaker control appears when output switching is meaningful', speakerVisibleA);
+    const speakerInitial = speakerVisibleA
+      ? await speakerBtnA.getAttribute('data-speaker-state')
+      : null;
+    check('speaker starts OFF (normal call output)', speakerInitial === 'off', String(speakerInitial));
 
-    await pageA.getByRole('button', { name: 'Turn speaker on' }).click();
-    await pageA.waitForTimeout(400);
-    const speakerOn = await pageA.evaluate(
-      () => document.querySelector('[data-testid="remote-video"]')?.muted ?? null,
-    );
-    check('speaker on unmutes the remote media element', speakerOn === false, String(speakerOn));
+    const peerMediaState = () =>
+      pageB.evaluate(() => {
+        const el =
+          document.querySelector('[data-testid="remote-video"]') ||
+          document.querySelector('[data-testid="remote-audio"]');
+        return el ? { muted: el.muted, sinkId: el.sinkId ?? '', paused: el.paused } : null;
+      });
+    const bSpeakerBefore = await peerMediaState();
+
+    const speakerChecksIfHidden = (why) => {
+      check('speaker ON updates the button state immediately', false, why);
+      check('speaker ON routes output through setSinkId(loudspeaker)', false, why);
+      check('speaker ON never mutes or stalls the remote media', false, why);
+      check("peer's speaker/audio state is untouched by the other side's toggle", false, why);
+      check('speaker OFF restores the default output sink', false, why);
+      check('speaker switching leaves the microphone input untouched', false, why);
+      check('speaker preference is kept for the call and re-applies', false, why);
+    };
+
+    if (speakerVisibleA) {
+      await pageA.getByRole('button', { name: 'Turn speaker on' }).click();
+      await pageA.waitForTimeout(300);
+      const speakerOnState = await speakerBtnA.getAttribute('data-speaker-state');
+      const sinkLogOn = await pageA.evaluate(() => window.__sinkLog || []);
+      const remoteOn = await pageA.evaluate(() => {
+        const el = document.querySelector('[data-testid="remote-video"]');
+        return el ? { muted: el.muted, paused: el.paused, w: el.videoWidth } : null;
+      });
+      check('speaker ON updates the button state immediately', speakerOnState === 'on', String(speakerOnState));
+      check(
+        'speaker ON routes output through setSinkId(loudspeaker)',
+        sinkLogOn.includes('fake-speakers'),
+        JSON.stringify(sinkLogOn),
+      );
+      check(
+        'speaker ON never mutes or stalls the remote media',
+        !!remoteOn && remoteOn.muted === false && remoteOn.paused === false && remoteOn.w > 0,
+        JSON.stringify(remoteOn),
+      );
+
+      // Critical rule: A's local toggle must never change B's device.
+      const bSpeakerDuringAOn = await peerMediaState();
+      check(
+        "peer's speaker/audio state is untouched by the other side's toggle",
+        !!bSpeakerBefore &&
+          !!bSpeakerDuringAOn &&
+          bSpeakerBefore.muted === bSpeakerDuringAOn.muted &&
+          bSpeakerBefore.sinkId === bSpeakerDuringAOn.sinkId &&
+          bSpeakerDuringAOn.muted === false,
+        JSON.stringify({ before: bSpeakerBefore, during: bSpeakerDuringAOn }),
+      );
+
+      await pageA.getByRole('button', { name: 'Turn speaker off' }).click();
+      await pageA.waitForTimeout(300);
+      const speakerOffState = await speakerBtnA.getAttribute('data-speaker-state');
+      const sinkLogOff = await pageA.evaluate(() => window.__sinkLog || []);
+      check(
+        'speaker OFF restores the default output sink',
+        speakerOffState === 'off' && sinkLogOff.includes(''),
+        JSON.stringify({ speakerOffState, sinkLogOff }),
+      );
+
+      // Output routing must never touch the microphone input track.
+      const micAfterSpeaker = await localTrackState(pageA);
+      check(
+        'speaker switching leaves the microphone input untouched',
+        micAfterSpeaker.audioEnabled === true,
+        JSON.stringify(micAfterSpeaker),
+      );
+
+      // Re-enable mid-call: the preference is kept for the CURRENT call,
+      // and section 8 will verify the next call starts OFF again.
+      await pageA.getByRole('button', { name: 'Turn speaker on' }).click();
+      await pageA.waitForTimeout(300);
+      const speakerReOn = await speakerBtnA.getAttribute('data-speaker-state');
+      check(
+        'speaker preference is kept for the call and re-applies',
+        speakerReOn === 'on',
+        String(speakerReOn),
+      );
+    } else {
+      speakerChecksIfHidden('control not visible');
+    }
 
     // Switch camera: supported or not, it must never break a live call.
     const switchBtn = pageA.getByRole('button', { name: 'Switch camera' });
@@ -557,6 +785,20 @@ const remoteMediaReport = () => {
     await pageA.waitForTimeout(800);
 
     await pageA.getByRole('button', { name: 'Start voice call' }).click();
+
+    // The previous call left the speaker ON; a new call must start OFF —
+    // speaker preference lives only for the current call (req. B).
+    const nextSpeakerBtn = pageA.locator('[data-testid="toggle-speaker"]');
+    await nextSpeakerBtn.waitFor({ timeout: 15000 }).catch(() => {});
+    const nextSpeakerState = (await nextSpeakerBtn.count())
+      ? await nextSpeakerBtn.getAttribute('data-speaker-state')
+      : null;
+    check(
+      'speaker preference resets to OFF for the next call',
+      nextSpeakerState === 'off',
+      String(nextSpeakerState),
+    );
+
     const bRing2 = await poll(pageB, () => /incoming voice call/i.test(document.body.innerText), null, 15000);
     check('second incoming ring works', !!bRing2);
     await pageB.getByRole('button', { name: 'Reject call' }).click();
@@ -720,7 +962,321 @@ const remoteMediaReport = () => {
     await pageA.waitForTimeout(800);
 
     // ---------------------------------------------------------------------
-    // 12. Console error sanity
+    // 12. Smart speaker / audio output management (Section 15)
+    // ---------------------------------------------------------------------
+    console.log('\n-- smart speaker: device detection --');
+    const desktopClass = await pageA.evaluate(() => document.body.dataset.deviceClass || '');
+    check(
+      'desktop detection (UA-CH platform path) classifies a laptop/desktop',
+      /^(desktop|laptop)$/.test(desktopClass),
+      desktopClass,
+    );
+
+    // Critical rule, source level: the output module must never import the
+    // socket or emit anything — speaker settings are local per participant.
+    const audioOutputSrc = fs.readFileSync(
+      path.join(__dirname, '..', 'src', 'components', 'Chat', 'Call', 'audioOutput.ts'),
+      'utf8',
+    );
+    const audioOutputCode = audioOutputSrc
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '');
+    check(
+      'speaker/output module never touches the socket (local-only rule)',
+      !/socket|\.emit\s*\(/.test(audioOutputCode),
+    );
+
+    // Tablet detection through the UA/viewport fallback (UA-CH stripped),
+    // no call flow required.
+    const ctxTablet = await browser.newContext({
+      ...deviceDescriptor((k) => /^iPad/i.test(k)),
+      permissions: ['camera', 'microphone'],
+    });
+    seedAuth(ctxTablet, CALLER);
+    stripUserAgentData(ctxTablet);
+    const pageTablet = await ctxTablet.newPage();
+    pageTablet.on('console', (m) => {
+      if (m.type() === 'error') consoleErrors.push(`[T] ${m.text()}`);
+    });
+    pageTablet.on('pageerror', (e) => consoleErrors.push(`[T] pageerror: ${e.message}`));
+    await pageTablet.goto(`${APP}/chat`, { waitUntil: 'domcontentloaded' });
+    const tabletClass = await poll(
+      pageTablet,
+      () => document.body.dataset.deviceClass || '',
+      null,
+      25000,
+      300,
+      (v) => v === 'tablet',
+    );
+    check('tablet detected through the UA/viewport fallback', tabletClass === 'tablet', String(tabletClass));
+    await ctxTablet.close();
+
+    // ---------------------------------------------------------------------
+    // 12a. Android: NO output-routing API anywhere in its browsers
+    // ---------------------------------------------------------------------
+    console.log('\n-- smart speaker: Android (no output-routing API) --');
+    const ctxAndroid = await browser.newContext({
+      ...deviceDescriptor((k) => /^Pixel/i.test(k)),
+      permissions: ['camera', 'microphone'],
+    });
+    seedAuth(ctxAndroid, CALLER);
+    stripUserAgentData(ctxAndroid); // detection must use the UA fallback
+    removeSinkIdApi(ctxAndroid); // what Android Chrome/Firefox really expose
+    const pageAndroid = await ctxAndroid.newPage();
+    pageAndroid.on('console', (m) => {
+      if (m.type() === 'error') consoleErrors.push(`[AND] ${m.text()}`);
+    });
+    pageAndroid.on('pageerror', (e) => consoleErrors.push(`[AND] pageerror: ${e.message}`));
+
+    await pageAndroid.goto(`${APP}/chat`, { waitUntil: 'domcontentloaded' });
+    await pageAndroid.locator('aside button').filter({ hasText: CALLER.peerLabel }).first().click();
+    await pageAndroid
+      .locator(`textarea[placeholder="Message ${CALLER.peerFirstName}..."]`)
+      .waitFor({ timeout: 20000 });
+
+    await pageAndroid.getByRole('button', { name: 'Start video call' }).click();
+    const bRingAndroid = await poll(
+      pageB,
+      () => document.querySelector('[data-testid="incoming-call-popup"]') !== null,
+      null,
+      15000,
+    );
+    check('Android phone rings the peer', !!bRingAndroid);
+    await pageB.getByRole('button', { name: 'Accept call' }).click();
+
+    const androidConnected = await poll(pageAndroid, remoteMediaReport, null, 40000, 300, whenConnected);
+    check(
+      'Android video call connects',
+      !!(androidConnected && androidConnected.statusText),
+      androidConnected ? JSON.stringify(androidConnected) : 'timeout',
+    );
+
+    const androidOverlay = pageAndroid.locator('[data-testid="active-call-overlay"]');
+    const androidClass = await androidOverlay.getAttribute('data-device-class');
+    check('Android detected as a phone', androidClass === 'phone', String(androidClass));
+
+    const androidSpeaker = pageAndroid.locator('[data-testid="toggle-speaker"]');
+    const androidSpeakerCount = await androidSpeaker.count();
+    const androidState = androidSpeakerCount ? await androidSpeaker.getAttribute('data-speaker-state') : null;
+    const androidDisabled = androidSpeakerCount ? await androidSpeaker.isDisabled() : null;
+    const androidTitle = androidSpeakerCount ? await androidSpeaker.getAttribute('title') : null;
+    check(
+      'Android keeps the Speaker button visible but DISABLED with an honest hint',
+      androidSpeakerCount === 1 &&
+        androidDisabled === true &&
+        androidState === 'unsupported' &&
+        /isn't supported/.test(androidTitle || ''),
+      JSON.stringify({ androidSpeakerCount, androidState, androidDisabled, androidTitle }),
+    );
+    const androidAria = androidSpeakerCount ? await androidSpeaker.getAttribute('aria-label') : null;
+    const androidMode = androidSpeakerCount ? await androidSpeaker.getAttribute('data-speaker-mode') : null;
+    check(
+      'Android speaker defaults to OFF (normal call output)',
+      androidAria === 'Speaker switching unavailable' && androidMode === 'off',
+      JSON.stringify({ androidAria, androidMode }),
+    );
+
+    // A programmatic tap must change nothing — no fake speaker switching.
+    await pageAndroid.evaluate(() => {
+      document
+        .querySelector('[data-testid="toggle-speaker"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    await pageAndroid.waitForTimeout(400);
+    const androidStateAfterTap = await androidSpeaker.getAttribute('data-speaker-state');
+    const androidRemote = await pageAndroid.evaluate(() => {
+      const el = document.querySelector('[data-testid="remote-video"]');
+      return el ? { muted: el.muted, paused: el.paused, ready: el.readyState } : null;
+    });
+    check(
+      'Android tap attempt changes nothing; remote audio stays live and unmuted',
+      androidStateAfterTap === 'unsupported' &&
+        !!androidRemote &&
+        androidRemote.muted === false &&
+        androidRemote.paused === false &&
+        androidRemote.ready >= 2,
+      JSON.stringify({ androidStateAfterTap, androidRemote }),
+    );
+
+    // Mic input must keep working alongside the (disabled) speaker control.
+    await pageAndroid.getByRole('button', { name: 'Mute microphone' }).click();
+    await pageAndroid.waitForTimeout(400);
+    const androidMicMuted = await pageAndroid.evaluate(() => {
+      const local = Array.from(document.querySelectorAll('video')).find((v) =>
+        String(v.className).includes('w-24'),
+      );
+      const track = local && local.srcObject ? local.srcObject.getAudioTracks()[0] : null;
+      return track ? !track.enabled : null;
+    });
+    check('Android mic mute still works alongside speaker control', androidMicMuted === true, String(androidMicMuted));
+    await pageAndroid.getByRole('button', { name: 'Unmute microphone' }).click();
+    await pageAndroid.waitForTimeout(300);
+
+    await pageAndroid.getByRole('button', { name: 'End call' }).click();
+    await poll(
+      pageAndroid,
+      () => document.querySelector('[data-testid="active-call-overlay"]') === null,
+      null,
+      10000,
+    );
+    const bEndedAndroid = await poll(pageB, () => /Call ended/.test(document.body.innerText), null, 15000);
+    check('Android call teardown completes', !!bEndedAndroid);
+    const bCloseAndroid = pageB.getByRole('button', { name: 'Close', exact: true });
+    if (await bCloseAndroid.count()) await bCloseAndroid.first().click().catch(() => {});
+    await pageB.waitForTimeout(800);
+
+    // ---------------------------------------------------------------------
+    // 12b. iPhone: supported routing (iOS 18.4+ style), mid-call switching
+    // ---------------------------------------------------------------------
+    console.log('\n-- smart speaker: iPhone (supported output routing) --');
+    const ctxIphone = await browser.newContext({
+      ...deviceDescriptor((k) => /^iPhone/i.test(k)),
+      permissions: ['camera', 'microphone'],
+    });
+    seedAuth(ctxIphone, CALLER);
+    stripUserAgentData(ctxIphone); // Safari has no UA-CH: UA fallback path
+    installSinkProbe(ctxIphone, IPHONE_OUTPUTS); // what iOS 18.4+ exposes
+    const pageIos = await ctxIphone.newPage();
+    pageIos.on('console', (m) => {
+      if (m.type() === 'error') consoleErrors.push(`[IOS] ${m.text()}`);
+    });
+    pageIos.on('pageerror', (e) => consoleErrors.push(`[IOS] pageerror: ${e.message}`));
+
+    await pageIos.goto(`${APP}/chat`, { waitUntil: 'domcontentloaded' });
+    await pageIos.locator('aside button').filter({ hasText: CALLER.peerLabel }).first().click();
+    await pageIos.locator(`textarea[placeholder="Message ${CALLER.peerFirstName}..."]`).waitFor({ timeout: 20000 });
+
+    await pageIos.getByRole('button', { name: 'Start voice call' }).click();
+    const bRingIos = await poll(
+      pageB,
+      () => document.querySelector('[data-testid="incoming-call-popup"]') !== null,
+      null,
+      15000,
+    );
+    check('iPhone rings the peer', !!bRingIos);
+    await pageB.getByRole('button', { name: 'Accept call' }).click();
+
+    const iosConnected = await poll(pageIos, remoteMediaReport, null, 40000, 300, whenConnected);
+    check(
+      'iPhone voice call connects',
+      !!(iosConnected && iosConnected.statusText),
+      iosConnected ? JSON.stringify(iosConnected) : 'timeout',
+    );
+
+    const iosOverlay = pageIos.locator('[data-testid="active-call-overlay"]');
+    const iosClass = await iosOverlay.getAttribute('data-device-class');
+    check('iPhone detected as a phone', iosClass === 'phone', String(iosClass));
+
+    const iosSpeaker = pageIos.locator('[data-testid="toggle-speaker"]');
+    const iosSpeakerCount = await iosSpeaker.count();
+    const iosInitial = iosSpeakerCount ? await iosSpeaker.getAttribute('data-speaker-state') : null;
+    const iosAria = iosSpeakerCount ? await iosSpeaker.getAttribute('aria-label') : null;
+    check(
+      'iPhone shows an ENABLED Speaker button, default OFF (normal call output)',
+      iosSpeakerCount === 1 && iosInitial === 'off' && iosAria === 'Turn speaker on',
+      JSON.stringify({ iosSpeakerCount, iosInitial, iosAria }),
+    );
+
+    const iosPeerBefore = await pageB.evaluate(() => {
+      const el = document.querySelector('[data-testid="remote-audio"]');
+      return el ? { muted: el.muted, sinkId: el.sinkId ?? '' } : null;
+    });
+
+    // Switch ON mid-call (req. 5): must not disconnect the call.
+    await pageIos.getByRole('button', { name: 'Turn speaker on' }).click();
+    await pageIos.waitForTimeout(300);
+    const iosOnState = await iosSpeaker.getAttribute('data-speaker-state');
+    const iosSinkLogOn = await pageIos.evaluate(() => window.__sinkLog || []);
+    const iosRemoteOn = await pageIos.evaluate(() => {
+      const el = document.querySelector('[data-testid="remote-audio"]');
+      return el ? { muted: el.muted, paused: el.paused, ready: el.readyState } : null;
+    });
+    check(
+      'iPhone speaker ON applies the loudspeaker sink immediately',
+      iosOnState === 'on' && iosSinkLogOn.includes('ios-speaker'),
+      JSON.stringify({ iosOnState, iosSinkLogOn }),
+    );
+    check(
+      'iPhone speaker ON keeps remote audio live and unmuted',
+      !!iosRemoteOn && iosRemoteOn.muted === false && iosRemoteOn.paused === false && iosRemoteOn.ready >= 2,
+      JSON.stringify(iosRemoteOn),
+    );
+
+    // Critical rule: the peer is untouched by A's toggle.
+    const iosPeerDuringOn = await pageB.evaluate(() => {
+      const el = document.querySelector('[data-testid="remote-audio"]');
+      return el ? { muted: el.muted, sinkId: el.sinkId ?? '' } : null;
+    });
+    check(
+      "iPhone: peer's audio output state is untouched by the local toggle",
+      !!iosPeerBefore &&
+        !!iosPeerDuringOn &&
+        iosPeerBefore.muted === iosPeerDuringOn.muted &&
+        iosPeerBefore.sinkId === iosPeerDuringOn.sinkId &&
+        iosPeerDuringOn.muted === false,
+      JSON.stringify({ before: iosPeerBefore, during: iosPeerDuringOn }),
+    );
+
+    // The call must still be connected after the switch (no drop).
+    const iosStillConnected = await poll(
+      pageIos,
+      remoteMediaReport,
+      null,
+      15000,
+      300,
+      (r) => !!(r && r.statusText),
+    );
+    check('call stays connected while switching speaker mid-call', !!(iosStillConnected && iosStillConnected.statusText));
+
+    // Switch OFF again (req. 6): back to the normal call output.
+    await pageIos.getByRole('button', { name: 'Turn speaker off' }).click();
+    await pageIos.waitForTimeout(300);
+    const iosOffState = await iosSpeaker.getAttribute('data-speaker-state');
+    const iosSinkLogOff = await pageIos.evaluate(() => window.__sinkLog || []);
+    check(
+      'iPhone speaker OFF restores the default output sink',
+      iosOffState === 'off' && iosSinkLogOff.includes(''),
+      JSON.stringify({ iosOffState, iosSinkLogOff }),
+    );
+
+    // Cleanup (req. 9): ending the call removes every audio element and
+    // stops all output routing.
+    const iosSinkBeforeEnd = iosSinkLogOff.length;
+    await pageIos.getByRole('button', { name: 'End call' }).click();
+    const iosOverlayGone = await poll(
+      pageIos,
+      () => document.querySelector('[data-testid="active-call-overlay"]') === null,
+      null,
+      10000,
+    );
+    await pageIos.waitForTimeout(1200);
+    const iosCleanup = await pageIos.evaluate(() => ({
+      audios: document.querySelectorAll('audio').length,
+      remote: document.querySelector('[data-testid="remote-audio"]') !== null,
+      unlock: document.querySelector('[data-testid="enable-sound"]') !== null,
+      sinkCalls: (window.__sinkLog || []).length,
+    }));
+    check(
+      'ending the call removes all audio elements and stops sink routing',
+      !!iosOverlayGone &&
+        iosCleanup.audios === 0 &&
+        !iosCleanup.remote &&
+        !iosCleanup.unlock &&
+        iosCleanup.sinkCalls === iosSinkBeforeEnd,
+      JSON.stringify({ iosOverlayGone, iosCleanup, iosSinkBeforeEnd }),
+    );
+
+    const bEndedIos = await poll(pageB, () => /Call ended/.test(document.body.innerText), null, 15000);
+    check('iPhone call teardown reaches the peer', !!bEndedIos);
+    const bCloseIos = pageB.getByRole('button', { name: 'Close', exact: true });
+    if (await bCloseIos.count()) await bCloseIos.first().click().catch(() => {});
+    await pageB.waitForTimeout(600);
+
+    await ctxAndroid.close();
+    await ctxIphone.close();
+
+    // ---------------------------------------------------------------------
+    // 13. Console error sanity
     // ---------------------------------------------------------------------
     console.log('\n-- runtime errors --');
     const realErrors = consoleErrors.filter(
