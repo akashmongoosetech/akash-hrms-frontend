@@ -1,24 +1,51 @@
 import React, { useEffect, useRef, useCallback } from 'react';
-import { Mic, MicOff, Video as VideoIcon, VideoOff, Phone } from 'lucide-react';
+import {
+  Mic,
+  MicOff,
+  Video as VideoIcon,
+  VideoOff,
+  Phone,
+  Volume2,
+  VolumeX,
+  SwitchCamera,
+} from 'lucide-react';
 import { PresenceIndicator } from '../../ui/presence-indicator';
 import { Avatar, AvatarFallback, AvatarImage } from '../../ui/avatar';
 
 export interface ActiveCallProps {
   isOpen: boolean;
   callType: 'voice' | 'video';
-  status: 'calling' | 'ringing' | 'connecting' | 'connected' | 'ended' | 'missed' | 'rejected' | 'busy' | 'failed';
+  status:
+    | 'calling'
+    | 'ringing'
+    | 'connecting'
+    | 'connected'
+    | 'ended'
+    | 'cancelled'
+    | 'missed'
+    | 'rejected'
+    | 'busy'
+    | 'failed';
   peerName: string;
   peerPhoto: string | null;
+  /** Peer's account role, shown as the user-type badge. */
+  peerRole?: string | null;
   duration: number | null;
   error: string | null;
   /** Live RTCPeerConnection state, shown while connecting/connected. */
   connectionState?: RTCPeerConnectionState | null;
   isMuted: boolean;
   isVideoOff: boolean;
+  /** Speaker (remote output) is muted when true. */
+  isSpeakerOff: boolean;
+  /** False once we know the device has no second camera. */
+  canSwitchCamera?: boolean;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
   onToggleAudio: () => void;
   onToggleVideo: () => void;
+  onToggleSpeaker: () => void;
+  onSwitchCamera: () => void;
   onEndCall: () => void;
   onClose: () => void;
 }
@@ -36,15 +63,20 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({
   status,
   peerName,
   peerPhoto,
+  peerRole,
   duration,
   error,
   connectionState,
   isMuted,
   isVideoOff,
+  isSpeakerOff,
+  canSwitchCamera,
   localStream,
   remoteStream,
   onToggleAudio,
   onToggleVideo,
+  onToggleSpeaker,
+  onSwitchCamera,
   onEndCall,
   onClose,
 }) => {
@@ -95,13 +127,16 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({
     connecting: 'Connecting…',
     connected: 'Connected',
     ended: 'Call ended',
+    cancelled: 'Call cancelled',
     missed: 'Missed',
     rejected: 'Rejected',
     busy: 'Busy',
     failed: 'Call failed',
   }[status] || 'Call';
 
-  const isTerminal = ['ended', 'missed', 'rejected', 'busy', 'failed'].includes(status);
+  const isTerminal = ['ended', 'cancelled', 'missed', 'rejected', 'busy', 'failed'].includes(
+    status,
+  );
   const showVideo = callType === 'video' && status === 'connected';
 
   // Only paint the self-view when the camera is actually producing a track;
@@ -120,6 +155,8 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4"
       onClick={onClose}
+      data-testid="active-call-overlay"
+      data-call-status={status}
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -151,10 +188,24 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({
               <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400 mb-1">
                 {callType === 'video' ? 'Video Call' : 'Voice Call'}
               </p>
-              <h3 className="text-lg font-semibold text-slate-900">{peerName}</h3>
+              <div className="flex items-center gap-2">
+                <h3 className="text-lg font-semibold text-slate-900" data-testid="active-peer-name">
+                  {peerName}
+                </h3>
+                {peerRole && (
+                  <span
+                    className="rounded-full bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-blue-600"
+                    data-testid="active-peer-role"
+                  >
+                    {peerRole}
+                  </span>
+                )}
+              </div>
               <div className="flex items-center gap-2 mt-1">
                 <PresenceIndicator status="online" size="sm" showLabel={false} />
-                <span className="text-xs text-slate-500">{connectionLabel}</span>
+                <span className="text-xs text-slate-500" data-testid="call-status-label">
+                  {connectionLabel}
+                </span>
               </div>
             </div>
           </div>
@@ -170,14 +221,16 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({
 
         <div className="relative aspect-video rounded-xl overflow-hidden bg-slate-900 mb-6">
           {callType === 'voice' && remoteStream && (
-            <audio ref={attachRemoteAudio} autoPlay />
+            <audio ref={attachRemoteAudio} autoPlay muted={isSpeakerOff} data-testid="remote-audio" />
           )}
           {showVideo && remoteStream ? (
             <video
               ref={attachRemote}
               autoPlay
               playsInline
+              muted={isSpeakerOff}
               className="w-full h-full object-cover"
+              data-testid="remote-video"
             />
           ) : (
             <div className="w-full h-full flex items-center justify-center bg-slate-200">
@@ -217,6 +270,7 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({
                 type="button"
                 onClick={onToggleVideo}
                 aria-label={isVideoOff ? 'Enable camera' : 'Disable camera'}
+                data-testid="toggle-video"
                 className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition ${
                   isVideoOff
                     ? 'bg-red-50 text-red-600 hover:bg-red-100'
@@ -226,12 +280,37 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({
                 {isVideoOff ? <VideoOff className="h-5 w-5" /> : <VideoIcon className="h-5 w-5" />}
               </button>
             )}
+            <button
+              type="button"
+              onClick={onToggleSpeaker}
+              aria-label={isSpeakerOff ? 'Turn speaker on' : 'Turn speaker off'}
+              data-testid="toggle-speaker"
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition ${
+                isSpeakerOff
+                  ? 'bg-red-50 text-red-600 hover:bg-red-100'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              {isSpeakerOff ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+            </button>
+            {callType === 'video' && canSwitchCamera && (
+              <button
+                type="button"
+                onClick={onSwitchCamera}
+                aria-label="Switch camera"
+                data-testid="switch-camera"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-600 transition hover:bg-slate-200"
+              >
+                <SwitchCamera className="h-5 w-5" />
+              </button>
+            )}
           </div>
 
           <button
             type="button"
             onClick={onEndCall}
             aria-label="End call"
+            data-testid="end-call"
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-red-600 text-white transition hover:bg-red-700 shadow-lg shadow-red-200"
           >
             <Phone className="h-5 w-5" />

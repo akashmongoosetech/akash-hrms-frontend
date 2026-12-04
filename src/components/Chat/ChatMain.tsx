@@ -1356,6 +1356,7 @@ const ChatMain: React.FC = () => {
                       call.initiateCall(selectedUser._id, 'voice', {
                         name: selectedUser.firstName + ' ' + selectedUser.lastName,
                         photo: selectedUser.photo ?? null,
+                        role: selectedUser.role ?? null,
                       });
                     }}
                     disabled={call.status !== 'idle'}
@@ -1374,6 +1375,7 @@ const ChatMain: React.FC = () => {
                       call.initiateCall(selectedUser._id, 'video', {
                         name: selectedUser.firstName + ' ' + selectedUser.lastName,
                         photo: selectedUser.photo ?? null,
+                        role: selectedUser.role ?? null,
                       });
                     }}
                     disabled={call.status !== 'idle'}

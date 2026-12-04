@@ -11,6 +11,7 @@ import socket from '../../../utils/socket';
 import API from '../../../utils/api';
 import { IncomingCall } from './IncomingCall';
 import { ActiveCall } from './ActiveCall';
+import { startRingtone, startRingback, stopCallAudio } from './ringtone';
 
 // ---------------------------------------------------------------------------
 // Global call state.
@@ -39,13 +40,21 @@ export type CallStatus =
   | 'connecting'
   | 'connected'
   | 'ended'
+  | 'cancelled'
   | 'missed'
   | 'rejected'
   | 'busy'
   | 'failed';
 
 const ACTIVE_STATUSES: CallStatus[] = ['calling', 'ringing', 'connecting', 'connected'];
-const TERMINAL_STATUSES: CallStatus[] = ['ended', 'missed', 'rejected', 'busy', 'failed'];
+const TERMINAL_STATUSES: CallStatus[] = [
+  'ended',
+  'cancelled',
+  'missed',
+  'rejected',
+  'busy',
+  'failed',
+];
 
 // Used only when the ICE configuration endpoint is unreachable: public STUN
 // keeps same-network calls working. TURN never falls back to hardcoded values.
@@ -70,6 +79,8 @@ interface CallPeer {
   id: string;
   name: string;
   photo: string | null;
+  /** Account role (Employee / HR / Manager / Admin / SuperAdmin) — the user-type badge. */
+  role?: string | null;
 }
 
 interface CallContextValue {
@@ -84,10 +95,13 @@ interface CallContextValue {
   remoteStream: MediaStream | null;
   isMuted: boolean;
   isVideoOff: boolean;
+  isSpeakerOff: boolean;
+  /** False once we learn the device has no second camera to switch to. */
+  canSwitchCamera: boolean;
   initiateCall: (
     receiverId: string,
     callType: CallType,
-    peer?: { name?: string; photo?: string | null },
+    peer?: { name?: string; photo?: string | null; role?: string | null },
   ) => Promise<void>;
   acceptCall: () => Promise<void>;
   rejectCall: () => void;
@@ -95,6 +109,8 @@ interface CallContextValue {
   closeCall: () => void;
   toggleAudio: () => void;
   toggleVideo: () => void;
+  toggleSpeaker: () => void;
+  switchCamera: () => Promise<void>;
 }
 
 const CallContext = createContext<CallContextValue | undefined>(undefined);
@@ -119,6 +135,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [remoteStream, setRemoteStreamState] = useState<MediaStream | null>(null);
   const [isMuted, setIsMuted] = useState(false);
   const [isVideoOff, setIsVideoOff] = useState(false);
+  const [isSpeakerOff, setIsSpeakerOff] = useState(false);
+  const [canSwitchCamera, setCanSwitchCamera] = useState(true);
 
   // Refs mirror the values the socket handlers need so those handlers can be
   // registered exactly once without capturing stale state.
@@ -133,6 +151,16 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const remoteDescriptionSetRef = useRef(false);
   const durationTimerRef = useRef<number | null>(null);
   const hadConnectionRef = useRef(false);
+
+  // --- Reliability bookkeeping (ICE restart / reconnect grace period) ---
+  /** True while THIS tab placed the call (only the caller may send offers). */
+  const isCallerRef = useRef(false);
+  /** Timer that tolerates a transient `disconnected` before reacting. */
+  const disconnectGraceTimerRef = useRef<number | null>(null);
+  /** One ICE-restart attempt per call, glare-free (caller-driven). */
+  const iceRestartAttemptedRef = useRef(false);
+  /** 8s window: if the restarted connection never comes back, fail the call. */
+  const iceRestartConfirmTimerRef = useRef<number | null>(null);
 
   const setStatus = useCallback((next: CallStatus) => {
     statusRef.current = next;
@@ -158,6 +186,20 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (durationTimerRef.current !== null) {
       window.clearInterval(durationTimerRef.current);
       durationTimerRef.current = null;
+    }
+  }, []);
+
+  const clearDisconnectGraceTimer = useCallback(() => {
+    if (disconnectGraceTimerRef.current !== null) {
+      window.clearTimeout(disconnectGraceTimerRef.current);
+      disconnectGraceTimerRef.current = null;
+    }
+  }, []);
+
+  const clearIceRestartConfirmTimer = useCallback(() => {
+    if (iceRestartConfirmTimerRef.current !== null) {
+      window.clearTimeout(iceRestartConfirmTimerRef.current);
+      iceRestartConfirmTimerRef.current = null;
     }
   }, []);
 
@@ -197,9 +239,14 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setConnectionState(null);
     setIsMuted(false);
     setIsVideoOff(false);
-  }, []);
+    setIsSpeakerOff(false);
+    setCanSwitchCamera(true);
+    clearDisconnectGraceTimer();
+    clearIceRestartConfirmTimer();
+  }, [clearDisconnectGraceTimer, clearIceRestartConfirmTimer]);
 
   const resetToIdle = useCallback(() => {
+    stopCallAudio(); // never leave a ringtone/ringback playing in background
     clearDurationTimer();
     cleanupMedia();
     setCallId(null);
@@ -217,6 +264,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
    */
   const finishCall = useCallback(
     (next: Exclude<CallStatus, 'idle'>, options: { error?: string | null } = {}) => {
+      stopCallAudio(); // accept / reject / cancel / missed / end all end audio here
       clearDurationTimer();
       cleanupMedia();
       setCallId(null);
@@ -246,11 +294,101 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return pc;
   }, []);
 
+  // -------------------------------------------------------------------------
+  // WebRTC reliability.
+  //
+  // A call can hit a transient network blip (`disconnected`) or a hard ICE
+  // failure (`failed`). The strategy is deliberately glare-free:
+  //   1. `disconnected` gets a 5s grace period — most blips recover alone.
+  //   2. One ICE-restart attempt per call. Only the CALLER produces offers
+  //      (the server's relay enforces that direction), so the caller runs the
+  //      restart itself, while the receiver asks for it via the
+  //      participant-validated `call:ice-restart-request` relay.
+  //   3. If the connection does not come back within 8s, the call is ended
+  //      with a clear message instead of hanging forever.
+  // -------------------------------------------------------------------------
+  const DISCONNECT_GRACE_MS = 5000;
+  const ICE_RESTART_CONFIRM_MS = 8000;
+
+  const performIceRestart = useCallback(async () => {
+    const pc = pcRef.current;
+    const id = callIdRef.current;
+    if (!pc || !id || iceRestartAttemptedRef.current) return false;
+    if (!ACTIVE_STATUSES.includes(statusRef.current)) return false;
+    iceRestartAttemptedRef.current = true;
+    try {
+      let offer: RTCSessionDescriptionInit;
+      if (typeof pc.restartIce === 'function') {
+        pc.restartIce();
+        offer = await pc.createOffer();
+      } else {
+        offer = await pc.createOffer({ iceRestart: true });
+      }
+      await pc.setLocalDescription(offer);
+      if (callIdRef.current === id && pcRef.current === pc) {
+        socket.emit('call:offer', { callId: id, sdp: offer });
+      }
+      clearIceRestartConfirmTimer();
+      iceRestartConfirmTimerRef.current = window.setTimeout(() => {
+        iceRestartConfirmTimerRef.current = null;
+        // The restart never recovered the media path: fail loudly.
+        if (
+          callIdRef.current === id &&
+          pcRef.current === pc &&
+          ACTIVE_STATUSES.includes(statusRef.current)
+        ) {
+          socket.emit('call:end', { callId: id });
+          finishCall('failed', {
+            error: 'The connection was lost and could not be restored. Please try calling again.',
+          });
+        }
+      }, ICE_RESTART_CONFIRM_MS);
+      return true;
+    } catch (caught) {
+      console.warn('ICE restart failed:', caught);
+      iceRestartAttemptedRef.current = false;
+      return false;
+    }
+  }, [clearIceRestartConfirmTimer, finishCall]);
+
+  const handleConnectionLost = useCallback(() => {
+    if (!ACTIVE_STATUSES.includes(statusRef.current)) return;
+    const pc = pcRef.current;
+    const id = callIdRef.current;
+    if (!pc || !id) return;
+
+    if (iceRestartAttemptedRef.current) {
+      // Already had our one shot: end the call cleanly on both sides.
+      socket.emit('call:end', { callId: id });
+      finishCall('failed', {
+        error: 'The connection was lost and could not be restored. Please try calling again.',
+      });
+      return;
+    }
+
+    if (isCallerRef.current) {
+      void performIceRestart();
+      return;
+    }
+
+    // Receiver: ask the caller (the only side allowed to send an offer) to
+    // restart ICE. The server validates participation before relaying.
+    iceRestartAttemptedRef.current = true;
+    socket.emit('call:ice-restart-request', { callId: id });
+  }, [finishCall, performIceRestart]);
+
+
   // The real ICE config is fetched per call and stored here before the peer
   // connection is created (initiateCall / acceptCall both await it first).
   const iceServersRef = useRef<RTCIceServer[]>(FALLBACK_ICE_SERVERS);
 
   const buildPeerConnection = useCallback(() => {
+    // One restart attempt per call, starting fresh with each new peer
+    // connection (buildPeerConnection runs exactly once per call).
+    iceRestartAttemptedRef.current = false;
+    clearDisconnectGraceTimer();
+    clearIceRestartConfirmTimer();
+
     const pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
 
     // Attach the local microphone/camera. Without this the offer would carry
@@ -295,26 +433,32 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     pc.onconnectionstatechange = () => {
       setConnectionState(pc.connectionState);
       if (pc.connectionState === 'connected') {
+        clearDisconnectGraceTimer();
+        clearIceRestartConfirmTimer(); // media path recovered
         if (statusRef.current === 'calling' || statusRef.current === 'connecting') {
           setStatus('connected');
         }
-      } else if (pc.connectionState === 'failed') {
-        if (ACTIVE_STATUSES.includes(statusRef.current)) {
-          const id = callIdRef.current;
-          // Tell the peer first (our own echo is ignored: finishCall clears
-          // the id), then surface a meaningful message locally.
-          if (id) socket.emit('call:end', { callId: id });
-          finishCall('failed', {
-            error:
-              'Could not establish a media connection. Check your network or TURN configuration.',
-          });
+      } else if (pc.connectionState === 'disconnected') {
+        // Transient by nature (Wi-Fi roam, phone lock). Give it a grace
+        // period before treating it as a failure.
+        if (
+          disconnectGraceTimerRef.current === null &&
+          ACTIVE_STATUSES.includes(statusRef.current)
+        ) {
+          disconnectGraceTimerRef.current = window.setTimeout(() => {
+            disconnectGraceTimerRef.current = null;
+            handleConnectionLost();
+          }, DISCONNECT_GRACE_MS);
         }
+      } else if (pc.connectionState === 'failed') {
+        clearDisconnectGraceTimer();
+        handleConnectionLost();
       }
     };
 
     pcRef.current = pc;
     return pc;
-  }, [finishCall, setStatus]);
+  }, [clearDisconnectGraceTimer, clearIceRestartConfirmTimer, handleConnectionLost, setStatus]);
 
   const applyRemoteOffer = useCallback(
     async (sdp: RTCSessionDescriptionInit) => {
@@ -348,6 +492,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       callerId?: string;
       callerName?: string;
       callerPhoto?: string | null;
+      callerRole?: string | null;
       callType?: string;
     }) => {
       if (!payload?.callId || !payload.callerId) return;
@@ -356,12 +501,14 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (current !== 'idle' && !TERMINAL_STATUSES.includes(current)) return;
       if (current !== 'idle') resetToIdle(); // clear leftovers from the previous call
 
+      isCallerRef.current = false;
       setCallId(payload.callId);
       setCallType(payload.callType === 'video' ? 'video' : 'voice');
       setPeer({
         id: payload.callerId,
         name: payload.callerName || 'A teammate',
         photo: payload.callerPhoto || null,
+        role: payload.callerRole || null,
       });
       pendingOfferRef.current = null;
       pendingRemoteCandidatesRef.current = [];
@@ -459,13 +606,21 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     const handleRemoteTerminal = (
-      payload: { callId?: string },
-      terminal: Exclude<CallStatus, 'idle'>,
+      payload: { callId?: string; status?: string },
+      fallback: Exclude<CallStatus, 'idle'>,
     ) => {
       if (!payload?.callId || payload.callId !== callIdRef.current) return;
+      // The server is authoritative: prefer the status it recorded (e.g.
+      // `cancelled` for a caller-initiated hang-up during ringing).
+      const serverStatus = payload.status;
+      const terminal: Exclude<CallStatus, 'idle'> =
+        serverStatus && (TERMINAL_STATUSES as string[]).includes(serverStatus)
+          ? (serverStatus as Exclude<CallStatus, 'idle'>)
+          : fallback;
       const current = statusRef.current;
       if (current === 'ringing') {
-        // The peer cancelled / timed out, or another tab handled it.
+        // The peer cancelled / timed out, or another tab handled it: close
+        // the incoming popup without leaving a stale overlay behind.
         resetToIdle();
         return;
       }
@@ -473,15 +628,38 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       finishCall(terminal);
     };
 
-    const handleMissed = (payload: { callId?: string }) => handleRemoteTerminal(payload, 'missed');
-    const handleReject = (payload: { callId?: string }) => handleRemoteTerminal(payload, 'rejected');
-    const handleEnd = (payload: { callId?: string }) => handleRemoteTerminal(payload, 'ended');
+    const handleMissed = (payload: { callId?: string; status?: string }) =>
+      handleRemoteTerminal(payload, 'missed');
+    const handleReject = (payload: { callId?: string; status?: string }) =>
+      handleRemoteTerminal(payload, 'rejected');
+    const handleEnd = (payload: { callId?: string; status?: string }) =>
+      handleRemoteTerminal(payload, 'ended');
 
     const handleError = (payload: { code?: string; message?: string }) => {
-      if (!ACTIVE_STATUSES.includes(statusRef.current)) return;
+      const current = statusRef.current;
+      if (!ACTIVE_STATUSES.includes(current)) return;
+      // Multi-tab accept race: another tab of this user answered (or the call
+      // already finished) first. Dismiss our ring quietly instead of showing
+      // a bogus "Call failed" overlay for something the user did not do.
+      if (
+        current === 'ringing' &&
+        (payload?.code === 'call_not_active' || payload?.code === 'invalid_call')
+      ) {
+        resetToIdle();
+        return;
+      }
       const message = payload?.message || 'The call could not be completed.';
       const busy = payload?.code === 'caller_busy' || payload?.code === 'receiver_busy';
       finishCall(busy ? 'busy' : 'failed', { error: message });
+    };
+
+    // The receiver lost the media path and asks us (the caller) to restart
+    // ICE. Only the caller ever produces offers, so this direction is the one
+    // the server relays. Events for calls this tab does not own are ignored.
+    const handleIceRestartRequest = (payload: { callId?: string; from?: string }) => {
+      if (!payload?.callId || payload.callId !== callIdRef.current) return;
+      if (!isCallerRef.current || !ACTIVE_STATUSES.includes(statusRef.current)) return;
+      void performIceRestart();
     };
 
     // After a reconnect the server may have ended this call while we were
@@ -525,6 +703,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     socket.on('call:reject', handleReject);
     socket.on('call:end', handleEnd);
     socket.on('call:error', handleError);
+    socket.on('call:ice-restart-request', handleIceRestartRequest);
     socket.on('call:probe:result', handleProbeResult);
     socket.on('disconnect', handleDisconnect);
     socket.on('connect', handleConnect);
@@ -540,6 +719,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       socket.off('call:reject', handleReject);
       socket.off('call:end', handleEnd);
       socket.off('call:error', handleError);
+      socket.off('call:ice-restart-request', handleIceRestartRequest);
       socket.off('call:probe:result', handleProbeResult);
       socket.off('disconnect', handleDisconnect);
       socket.off('connect', handleConnect);
@@ -549,6 +729,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     buildPeerConnection,
     finishCall,
     flushRemoteCandidates,
+    performIceRestart,
     resetToIdle,
     setCallId,
     setCallType,
@@ -558,6 +739,21 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   ]);
 
   // -------------------------------------------------------------------------
+  // Ringtone / ringback follow the call state.
+  //
+  // This is the single choke point that guarantees silence: whatever path the
+  // state took here (accept, reject, cancel, missed, busy, error, end,
+  // disconnect, unmount), the next run of this effect — or its cleanup —
+  // stops the audio. Nothing else in the app can start or keep a tone alive.
+  // -------------------------------------------------------------------------
+  useEffect(() => {
+    if (status === 'ringing') startRingtone();
+    else if (status === 'calling') startRingback();
+    else stopCallAudio();
+    return () => stopCallAudio();
+  }, [status]);
+
+  // -------------------------------------------------------------------------
   // Actions
   // -------------------------------------------------------------------------
 
@@ -565,14 +761,16 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     async (
       receiverId: string,
       type: CallType,
-      peerInfo: { name?: string; photo?: string | null } = {},
+      peerInfo: { name?: string; photo?: string | null; role?: string | null } = {},
     ) => {
       if (statusRef.current !== 'idle' || !receiverId) return;
+      isCallerRef.current = true;
       setCallType(type);
       setPeer({
         id: receiverId,
         name: peerInfo.name || 'Your teammate',
         photo: peerInfo.photo || null,
+        role: peerInfo.role ?? null,
       });
       setCallId(null);
       setDuration(null);
@@ -613,6 +811,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const id = callIdRef.current;
     if (!id || statusRef.current !== 'ringing') return;
     const type = callTypeRef.current;
+    isCallerRef.current = false;
 
     try {
       iceServersRef.current = await fetchIceServers();
@@ -694,9 +893,78 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsVideoOff(!nextEnabled);
   }, []);
 
+  /**
+   * Speaker control: mutes/unmutes the REMOTE media element (the local
+   * preview is always muted so it can never feed back into the call).
+   * Works on every device — it is an element-level toggle, not a route.
+   */
+  const toggleSpeaker = useCallback(() => setIsSpeakerOff((previous) => !previous), []);
+
+  /**
+   * Flip to the other camera where the device supports it, then hand the new
+   * track to the live RTCPeerConnection via sender.replaceTrack() so the peer
+   * sees the switch without renegotiation. No-ops cleanly when there is no
+   * second camera (typical on desktops), which is what "where supported"
+   * means in practice.
+   */
+  const switchCamera = useCallback(async () => {
+    const pc = pcRef.current;
+    const stream = localStreamRef.current;
+    if (!pc || !stream) return;
+    const currentTrack = stream.getVideoTracks()[0];
+    if (!currentTrack || currentTrack.readyState !== 'live') return;
+
+    const currentFacing = (currentTrack.getSettings().facingMode as string) || 'user';
+    const nextFacing = currentFacing === 'user' ? 'environment' : 'user';
+
+    let nextStream: MediaStream | null = null;
+    try {
+      nextStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: nextFacing } },
+        audio: false,
+      });
+      const nextTrack = nextStream.getVideoTracks()[0];
+      if (!nextTrack) throw new Error('no video track');
+
+      // Same physical device came back: there is nothing to switch to.
+      const currentId = currentTrack.getSettings().deviceId;
+      const nextId = nextTrack.getSettings().deviceId;
+      if (currentId && nextId && currentId === nextId) {
+        nextTrack.stop();
+        setCanSwitchCamera(false);
+        return;
+      }
+
+      const sender = pc.getSenders().find((item) => item.track?.kind === 'video');
+      if (!sender) {
+        nextTrack.stop();
+        return;
+      }
+
+      await sender.replaceTrack(nextTrack);
+      stream.removeTrack(currentTrack);
+      stream.addTrack(nextTrack);
+      currentTrack.stop();
+      setLocalStreamState(new MediaStream(stream.getTracks()));
+      setCanSwitchCamera(true);
+    } catch {
+      // No second camera / permission for the other one: stay where we are
+      // and hide the control instead of failing the call.
+      setCanSwitchCamera(false);
+    } finally {
+      if (nextStream) {
+        // The preview now uses the track we swapped in; stop any leftover.
+        nextStream.getTracks().forEach((track) => {
+          if (track.readyState === 'live' && !stream.getTracks().includes(track)) track.stop();
+        });
+      }
+    }
+  }, []);
+
   // Release everything if the provider unmounts (logout / route teardown).
   useEffect(
     () => () => {
+      stopCallAudio();
       clearDurationTimer();
       cleanupMedia();
     },
@@ -716,6 +984,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       remoteStream,
       isMuted,
       isVideoOff,
+      isSpeakerOff,
+      canSwitchCamera,
       initiateCall,
       acceptCall,
       rejectCall,
@@ -723,6 +993,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       closeCall: resetToIdle,
       toggleAudio,
       toggleVideo,
+      toggleSpeaker,
+      switchCamera,
     }),
     [
       status,
@@ -736,6 +1008,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       remoteStream,
       isMuted,
       isVideoOff,
+      isSpeakerOff,
+      canSwitchCamera,
       initiateCall,
       acceptCall,
       rejectCall,
@@ -743,6 +1017,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       resetToIdle,
       toggleAudio,
       toggleVideo,
+      toggleSpeaker,
+      switchCamera,
     ],
   );
 
@@ -759,6 +1035,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           callType={callType}
           callerName={peer.name}
           callerPhoto={peer.photo}
+          callerRole={peer.role ?? null}
           onAccept={acceptCall}
           onReject={rejectCall}
           onClose={rejectCall}
@@ -771,15 +1048,20 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           status={status as Exclude<CallStatus, 'idle' | 'ringing'>}
           peerName={peer?.name || 'Your teammate'}
           peerPhoto={peer?.photo ?? null}
+          peerRole={peer?.role ?? null}
           duration={duration}
           error={error}
           connectionState={connectionState}
           isMuted={isMuted}
           isVideoOff={isVideoOff}
+          isSpeakerOff={isSpeakerOff}
+          canSwitchCamera={canSwitchCamera}
           localStream={localStream}
           remoteStream={remoteStream}
           onToggleAudio={toggleAudio}
           onToggleVideo={toggleVideo}
+          onToggleSpeaker={toggleSpeaker}
+          onSwitchCamera={switchCamera}
           onEndCall={endCall}
           onClose={resetToIdle}
         />

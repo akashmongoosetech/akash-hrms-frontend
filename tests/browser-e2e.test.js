@@ -114,6 +114,14 @@ const poll = async (page, fn, arg, timeoutMs = 20000, intervalMs = 300, isReady 
 
 const whenConnected = (r) => !!(r && r.statusText);
 
+/**
+ * Stricter than `whenConnected`: the remote video element must have decoded at
+ * least one frame (videoWidth > 0). Right after `connected` flips the element
+ * may still be warming up, so this is what the frame assertions poll for.
+ */
+const whenVideoFrames = (r) =>
+  !!(r && r.statusText && r.remoteVideos.some((x) => x.src && x.v > 0 && x.w > 0));
+
 /** Live remote-media report for the ActiveCall overlay on this page. */
 const remoteMediaReport = () => {
   const vids = Array.from(document.querySelectorAll('video'));
@@ -248,6 +256,52 @@ const remoteMediaReport = () => {
     );
     check('caller sees calling state', !!ringOnA);
 
+    // Ringtone / ringback audio state (WebAudio singleton test hook).
+    const ringbackOnA = await poll(
+      pageA,
+      () => document.body.dataset.ringtone,
+      null,
+      8000,
+      300,
+      (v) => v === 'ringback',
+    );
+    check('caller plays the outgoing ringback tone', ringbackOnA === 'ringback', String(ringbackOnA));
+
+    const ringingOnB = await poll(
+      pageB,
+      () => document.body.dataset.ringtone,
+      null,
+      8000,
+      300,
+      (v) => v === 'ringing',
+    );
+    check('receiver plays the incoming ringtone', ringingOnB === 'ringing', String(ringingOnB));
+
+    const ringCtx = await pageB.evaluate(() => document.body.dataset.ringtoneCtx);
+    check(
+      'receiver AudioContext is running (autoplay not blocked)',
+      ringCtx === 'running',
+      String(ringCtx),
+    );
+
+    // User-type badge + animation hooks on the incoming popup.
+    const roleBadge = await pageB
+      .locator('[data-testid="incoming-caller-role"]')
+      .first()
+      .textContent()
+      .catch(() => null);
+    check(
+      'incoming popup shows the caller user-type badge',
+      !!roleBadge && /employee/i.test(roleBadge),
+      String(roleBadge),
+    );
+    const pulseClass = await pageB
+      .locator('.call-ring-pulse')
+      .first()
+      .evaluate((el) => String(el.className))
+      .catch(() => '');
+    check('incoming popup avatar has the ring animation', /call-ring-pulse/.test(pulseClass), pulseClass);
+
     // ---------------------------------------------------------------------
     // 5. Accept -> real WebRTC connection
     // ---------------------------------------------------------------------
@@ -284,6 +338,27 @@ const remoteMediaReport = () => {
     check('caller receives a live remote audio track', !!aAudio, JSON.stringify(aConnected && aConnected.audios));
     check('receiver receives a live remote audio track', !!bAudio, JSON.stringify(bConnected && bConnected.audios));
 
+    // Accepting must silence BOTH tones — no background ringing allowed.
+    const silentB = await poll(
+      pageB,
+      () => document.body.dataset.ringtone,
+      null,
+      8000,
+      300,
+      (v) => v === '',
+    );
+    check('incoming ringtone stops on the receiver after accept', silentB === '', String(silentB));
+
+    const silentA = await poll(
+      pageA,
+      () => document.body.dataset.ringtone,
+      null,
+      8000,
+      300,
+      (v) => v === '',
+    );
+    check('ringback stops on the caller after accept', silentA === '', String(silentA));
+
     // ---------------------------------------------------------------------
     // 6. Teardown from the caller
     // ---------------------------------------------------------------------
@@ -314,8 +389,8 @@ const remoteMediaReport = () => {
 
     await pageA.getByRole('button', { name: 'Accept call' }).click();
 
-    const aVid = await poll(pageA, remoteMediaReport, null, 40000, 300, whenConnected);
-    const bVid = await poll(pageB, remoteMediaReport, null, 40000, 300, whenConnected);
+    const aVid = await poll(pageA, remoteMediaReport, null, 40000, 300, whenVideoFrames);
+    const bVid = await poll(pageB, remoteMediaReport, null, 40000, 300, whenVideoFrames);
 
     check(
       'caller video call reaches connected',
@@ -426,6 +501,47 @@ const remoteMediaReport = () => {
       JSON.stringify(restored),
     );
 
+    // -----------------------------------------------------------------
+    // Speaker control + switch camera (req. 6) on the live video call
+    // -----------------------------------------------------------------
+    console.log('\n-- speaker + switch camera --');
+    const peerRoleBadge = await pageA
+      .locator('[data-testid="active-peer-role"]')
+      .first()
+      .textContent()
+      .catch(() => null);
+    check(
+      'active call shows the peer user-type badge',
+      !!peerRoleBadge && /employee/i.test(peerRoleBadge),
+      String(peerRoleBadge),
+    );
+
+    await pageA.getByRole('button', { name: 'Turn speaker off' }).click();
+    await pageA.waitForTimeout(400);
+    const speakerOff = await pageA.evaluate(
+      () => document.querySelector('[data-testid="remote-video"]')?.muted ?? null,
+    );
+    check('speaker off mutes the remote media element', speakerOff === true, String(speakerOff));
+
+    await pageA.getByRole('button', { name: 'Turn speaker on' }).click();
+    await pageA.waitForTimeout(400);
+    const speakerOn = await pageA.evaluate(
+      () => document.querySelector('[data-testid="remote-video"]')?.muted ?? null,
+    );
+    check('speaker on unmutes the remote media element', speakerOn === false, String(speakerOn));
+
+    // Switch camera: supported or not, it must never break a live call.
+    const switchBtn = pageA.getByRole('button', { name: 'Switch camera' });
+    const hadSwitch = (await switchBtn.count()) > 0;
+    if (hadSwitch) await switchBtn.first().click();
+    await pageA.waitForTimeout(2500);
+    const afterSwitch = await poll(pageA, remoteMediaReport, null, 15000, 300, whenConnected);
+    check(
+      'switch camera leaves the call connected (or hides itself when unsupported)',
+      !!(afterSwitch && afterSwitch.statusText) || !hadSwitch,
+      JSON.stringify({ hadSwitch, report: afterSwitch && afterSwitch.statusText }),
+    );
+
     // ---------------------------------------------------------------------
     // 8. Reject path
     // ---------------------------------------------------------------------
@@ -459,7 +575,152 @@ const remoteMediaReport = () => {
     if (await closeBtn.count()) await closeBtn.first().click().catch(() => {});
 
     // ---------------------------------------------------------------------
-    // 9. Console error sanity
+    // 9. Cancel: caller hangs up while the receiver is still ringing
+    // ---------------------------------------------------------------------
+    console.log('\n-- cancel (caller hangs up while ringing) --');
+    await pageA.waitForTimeout(800);
+
+    await pageA.getByRole('button', { name: 'Start video call' }).click();
+    const bRingCancel = await poll(
+      pageB,
+      () => document.querySelector('[data-testid="incoming-call-popup"]') !== null,
+      null,
+      15000,
+    );
+    check('receiver gets an incoming popup for the cancellable call', !!bRingCancel);
+
+    const ringBeforeCancel = await pageB.evaluate(() => document.body.dataset.ringtone);
+    check('receiver is ringing before the cancel', ringBeforeCancel === 'ringing', String(ringBeforeCancel));
+
+    await pageA.getByRole('button', { name: 'End call' }).click();
+
+    const bPopupGone = await poll(
+      pageB,
+      () => document.querySelector('[data-testid="incoming-call-popup"]') === null,
+      null,
+      10000,
+    );
+    check('cancel closes the receiver popup immediately', !!bPopupGone);
+
+    const bSilentAfterCancel = await poll(
+      pageB,
+      () => document.body.dataset.ringtone,
+      null,
+      8000,
+      300,
+      (v) => v === '',
+    );
+    check('receiver ringtone stops on cancel', bSilentAfterCancel === '', String(bSilentAfterCancel));
+
+    const aIdleAfterCancel = await poll(
+      pageA,
+      () =>
+        document.querySelector('[data-testid="active-call-overlay"]') === null &&
+        document.body.dataset.ringtone === '',
+      null,
+      8000,
+    );
+    check('caller returns to idle with no lingering ringback', !!aIdleAfterCancel);
+
+    // ---------------------------------------------------------------------
+    // 10. Multi-tab: two receiver tabs, one answers
+    // ---------------------------------------------------------------------
+    console.log('\n-- multi-tab receiver --');
+    const pageB2 = await ctxB.newPage();
+    pageB2.on('console', (m) => {
+      if (m.type() === 'error') consoleErrors.push(`[B2] ${m.text()}`);
+    });
+    pageB2.on('pageerror', (e) => consoleErrors.push(`[B2] pageerror: ${e.message}`));
+    await pageB2.goto(`${APP}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await pageB2.waitForTimeout(1500);
+
+    await pageA.getByRole('button', { name: 'Start voice call' }).click();
+
+    const b1Ring = await poll(
+      pageB,
+      () => document.querySelector('[data-testid="incoming-call-popup"]') !== null,
+      null,
+      15000,
+    );
+    const b2Ring = await poll(
+      pageB2,
+      () => document.querySelector('[data-testid="incoming-call-popup"]') !== null,
+      null,
+      15000,
+    );
+    check('both receiver tabs ring for the same call', !!(b1Ring && b2Ring), JSON.stringify({ b1Ring, b2Ring }));
+
+    await pageB.getByRole('button', { name: 'Accept call' }).click();
+
+    const b2Closed = await poll(
+      pageB2,
+      () => document.querySelector('[data-testid="incoming-call-popup"]') === null,
+      null,
+      15000,
+    );
+    check('second tab closes its popup when the first tab answers', !!b2Closed);
+
+    const b2Failed = await pageB2.evaluate(() => /Call failed/i.test(document.body.innerText));
+    check('second tab shows no bogus failure overlay', !b2Failed, String(b2Failed));
+
+    await poll(pageA, remoteMediaReport, null, 40000, 300, whenConnected);
+    await pageA.getByRole('button', { name: 'End call' }).click();
+    await poll(
+      pageA,
+      () => document.querySelector('[data-testid="active-call-overlay"]') === null,
+      null,
+      10000,
+    );
+
+    const b1Ended = await poll(pageB, () => /Call ended/.test(document.body.innerText), null, 15000);
+    check('answering tab sees the call end', !!b1Ended);
+    const b1Close = pageB.getByRole('button', { name: 'Close', exact: true });
+    if (await b1Close.count()) await b1Close.first().click().catch(() => {});
+    await pageB.waitForTimeout(800);
+    await pageB2.close();
+
+    // ---------------------------------------------------------------------
+    // 11. Missed call: nobody answers until the server timeout
+    // ---------------------------------------------------------------------
+    console.log('\n-- missed timeout --');
+    await pageA.waitForTimeout(500);
+    await pageA.getByRole('button', { name: 'Start voice call' }).click();
+
+    const bRingMissed = await poll(
+      pageB,
+      () => document.querySelector('[data-testid="incoming-call-popup"]') !== null,
+      null,
+      15000,
+    );
+    check('receiver rings for the unanswered call', !!bRingMissed);
+
+    const aMissed = await poll(pageA, () => /Missed/i.test(document.body.innerText), null, 55000, 500);
+    check('caller sees "Missed" after the answer timeout', !!aMissed);
+
+    const bPopupGoneMissed = await poll(
+      pageB,
+      () => document.querySelector('[data-testid="incoming-call-popup"]') === null,
+      null,
+      10000,
+    );
+    check('receiver popup closes when the call becomes missed', !!bPopupGoneMissed);
+
+    const bSilentMissed = await poll(
+      pageB,
+      () => document.body.dataset.ringtone,
+      null,
+      8000,
+      300,
+      (v) => v === '',
+    );
+    check('receiver ringtone stops after the missed timeout', bSilentMissed === '', String(bSilentMissed));
+
+    const aCloseMissed = pageA.getByRole('button', { name: 'Close', exact: true });
+    if (await aCloseMissed.count()) await aCloseMissed.first().click().catch(() => {});
+    await pageA.waitForTimeout(800);
+
+    // ---------------------------------------------------------------------
+    // 12. Console error sanity
     // ---------------------------------------------------------------------
     console.log('\n-- runtime errors --');
     const realErrors = consoleErrors.filter(

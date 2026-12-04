@@ -306,6 +306,72 @@
   @apply outline-none ring-2 ring-primary;
 }
 
+/* ==========================================
+   Call module — incoming call animations
+   ========================================== */
+@keyframes call-popup-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes call-ring-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 14px rgba(34, 197, 94, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0);
+  }
+}
+
+@keyframes call-accept-halo {
+  0% {
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.5);
+  }
+  70% {
+    box-shadow: 0 0 0 12px rgba(34, 197, 94, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0);
+  }
+}
+
+.call-popup-enter {
+  animation: call-popup-in 240ms ease-out both;
+}
+
+.call-ring-pulse {
+  border-radius: 9999px;
+  animation: call-ring-pulse 1.6s ease-out infinite;
+}
+
+/*
+ * Pulsing halo around the accept button. The animation lives on a
+ * pseudo-element, never on the button itself: animating the button's own
+ * transform would make it permanently "unstable" for automation (and move the
+ * hit target under the user's finger), while this reads the same visually.
+ */
+.call-accept-pulse {
+  position: relative;
+}
+
+.call-accept-pulse::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 9999px;
+  pointer-events: none;
+  animation: call-accept-halo 1.4s ease-out infinite;
+}
+
 /* Reduced Motion */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
