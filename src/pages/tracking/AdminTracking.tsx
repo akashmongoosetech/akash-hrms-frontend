@@ -1,26 +1,42 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import EmployeeMap from '../../components/tracking/EmployeeMap';
 import GeoFenceManager from '../../components/tracking/GeoFenceManager';
 import {
   getLiveLocations,
-  getGeoFences,
-  getUnreadAlertCount,
   getEmployeesForTracking,
+  getTrackingStats,
+  getUnreadAlertCount,
   EmployeeLocation,
-  GeoFenceData
+  TrackingStats
 } from '../../utils/locationApi';
 import { connectSocket, disconnectSocket } from '../../utils/socket';
 import socket from '../../utils/socket';
-import { MapPin, Users, AlertTriangle, Settings, Search, RefreshCw, Filter, Clock, CheckCircle2 } from 'lucide-react';
+import {
+  MapPin,
+  Users,
+  AlertTriangle,
+  Settings,
+  Search,
+  RefreshCw,
+  Filter,
+  CheckCircle2,
+  Activity,
+  Clock
+} from 'lucide-react';
 
 interface DropdownEmployee {
   employeeId: string;
   employeeName: string;
   employeeEmail: string;
   employeePhoto?: string;
+  employeeCode?: string | null;
   isOnline: boolean;
   isStale?: boolean;
-  trackingStatus?: string;
+  trackingStatus?: string | null;
+  trackingSource?: 'login' | 'attendance' | null;
+  tracking?: { login: boolean; attendance: boolean };
+  attendance?: { status: string; punchInTime?: string } | null;
+  permission?: string;
   accuracy?: number;
   timestamp?: string;
   department?: string;
@@ -29,21 +45,32 @@ interface DropdownEmployee {
   longitude?: number;
 }
 
+/**
+ * Admin live tracking dashboard.
+ *
+ * This component is the SINGLE owner of live location state: it fetches
+ * `/location/live` + `/location/employees` + `/location/stats` and applies
+ * every socket event itself. `EmployeeMap` and the sidebar are pure
+ * presentations of that state, so a marker and its list row can never
+ * disagree, and there is exactly one `tracking:location:update` listener.
+ */
 const AdminTracking: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'map' | 'geofences'>('map');
   const [liveLocations, setLiveLocations] = useState<EmployeeLocation[]>([]);
-  const [geoFences, setGeoFences] = useState<GeoFenceData[]>([]);
   const [unreadAlerts, setUnreadAlerts] = useState(0);
   const [selectedEmployee, setSelectedEmployee] = useState<string | null>(null);
   const [employees, setEmployees] = useState<DropdownEmployee[]>([]);
+  const [stats, setStats] = useState<TrackingStats | null>(null);
   const [dropdownLoading, setDropdownLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [error, setError] = useState<string | null>(null);
   const socketListenerRef = useRef<boolean>(false);
 
-  const formatTime = (timestamp: string) => {
+  const formatTime = (timestamp?: string | null) => {
+    if (!timestamp) return 'Never';
     const date = new Date(timestamp);
     const now = new Date();
     const diff = Math.floor((now.getTime() - date.getTime()) / 1000);
@@ -76,13 +103,20 @@ const AdminTracking: React.FC = () => {
           employeeName: emp.employeeName || emp.firstName || 'Unknown',
           employeeEmail: emp.employeeEmail || emp.email || '',
           employeePhoto: emp.employeePhoto || emp.photo,
+          employeeCode: emp.employeeCode || null,
           isOnline: emp.isOnline !== undefined ? emp.isOnline : false,
           isStale: emp.isStale || false,
           trackingStatus: emp.trackingStatus || null,
+          trackingSource: emp.trackingSource || null,
+          tracking: emp.tracking || { login: false, attendance: false },
+          attendance: emp.attendance || null,
+          permission: emp.permission || 'unknown',
           accuracy: emp.accuracy,
           timestamp: emp.timestamp,
           department: emp.department || '',
-          role: emp.role
+          role: emp.role,
+          latitude: emp.latitude,
+          longitude: emp.longitude
         }));
         setEmployees(dropdownEmployees);
       } else {
@@ -94,6 +128,34 @@ const AdminTracking: React.FC = () => {
       setError('Failed to load employees');
     } finally {
       setDropdownLoading(false);
+    }
+  }, []);
+
+  const fetchStats = useCallback(async () => {
+    try {
+      const response = await getTrackingStats();
+      if (response.success) setStats(response.data);
+    } catch (err) {
+      // Stats are a nicety: the live list still renders without them.
+      console.error('Error fetching tracking stats:', err);
+    }
+  }, []);
+
+  const fetchAlerts = useCallback(async () => {
+    try {
+      const response = await getUnreadAlertCount();
+      // Backend returns { success, data: { count } }.
+      const count =
+        typeof response?.data?.count === 'number'
+          ? response.data.count
+          : typeof response?.count === 'number'
+            ? response.count
+            : typeof response?.data === 'number'
+              ? response.data
+              : null;
+      if (count !== null) setUnreadAlerts(count);
+    } catch {
+      // Geofence alerts are optional.
     }
   }, []);
 
@@ -109,54 +171,69 @@ const AdminTracking: React.FC = () => {
 
     fetchLiveLocations();
     fetchEmployees();
+    fetchStats();
+    fetchAlerts();
+
+    const refreshInterval = window.setInterval(() => {
+      fetchStats();
+      fetchAlerts();
+    }, 30000);
 
     return () => {
       socket.off('tracking:location:update');
+      socket.off('tracking:employee:online');
+      socket.off('tracking:employee:offline');
+      socket.off('tracking:start');
+      socket.off('tracking:stop');
       socket.off('connect');
+      window.clearInterval(refreshInterval);
       disconnectSocket();
     };
-  }, [fetchLiveLocations, fetchEmployees]);
+  }, [fetchLiveLocations, fetchEmployees, fetchStats, fetchAlerts]);
+
+  // Merge a fix into a live-location row (shared by socket + fetch paths).
+  const mergeLiveLocation = useCallback((data: any): EmployeeLocation => {
+    const base: EmployeeLocation = {
+      _id: data.employeeId,
+      employeeId: data.employeeId,
+      employeeName: data.employee?.firstName
+        ? `${data.employee.firstName} ${data.employee.lastName || ''}`.trim()
+        : 'Unknown Employee',
+      employeeEmail: data.employee?.email || '',
+      employeePhoto: data.employee?.photo,
+      employeeCode: data.employee?.employeeCode || null,
+      department: data.employee?.department || undefined,
+      role: data.employee?.role || undefined,
+      latitude: data.location.latitude,
+      longitude: data.location.longitude,
+      accuracy: data.location.accuracy,
+      timestamp: data.location.timestamp,
+      isOnline: true,
+      isStale: false,
+      trackingStatus: data.location.trackingStatus || 'Active',
+      trackingSource: data.location.trackingSource,
+      tracking: data.tracking || { login: false, attendance: false },
+      attendance: data.attendance || null
+    };
+    return base;
+  }, []);
 
   useEffect(() => {
     if (socketListenerRef.current) return;
 
     const handleLocationUpdate = (data: any) => {
-      console.log('Real-time location update received:', data.employeeId);
+      if (!data?.employeeId || !data?.location) return;
+
+      const merged = mergeLiveLocation(data);
 
       setLiveLocations((prev) => {
         const existingIndex = prev.findIndex((e) => e.employeeId === data.employeeId);
-
         if (existingIndex >= 0) {
           const updated = [...prev];
-          updated[existingIndex] = {
-            ...updated[existingIndex],
-            latitude: data.location.latitude,
-            longitude: data.location.longitude,
-            accuracy: data.location.accuracy,
-            timestamp: data.location.timestamp,
-            isOnline: true,
-            isStale: false,
-            trackingStatus: data.location.trackingStatus || 'Active'
-          };
+          updated[existingIndex] = { ...updated[existingIndex], ...merged };
           return updated;
-        } else {
-          return [...prev, {
-            _id: data.employeeId,
-            employeeId: data.employeeId,
-            employeeName: data.employee?.firstName
-              ? `${data.employee.firstName} ${data.employee.lastName || ''}`.trim()
-              : 'Unknown Employee',
-            employeeEmail: data.employee?.email || '',
-            employeePhoto: data.employee?.photo,
-            latitude: data.location.latitude,
-            longitude: data.location.longitude,
-            accuracy: data.location.accuracy,
-            timestamp: data.location.timestamp,
-            isOnline: true,
-            isStale: false,
-            trackingStatus: data.location.trackingStatus || 'Active'
-          }];
         }
+        return [...prev, merged];
       });
 
       setEmployees((prev) => {
@@ -169,39 +246,148 @@ const AdminTracking: React.FC = () => {
             isStale: false,
             accuracy: data.location.accuracy,
             timestamp: data.location.timestamp,
-            trackingStatus: data.location.trackingStatus || 'Active'
+            trackingStatus: data.location.trackingStatus || 'Active',
+            trackingSource: data.location.trackingSource || updated[existingIndex].trackingSource,
+            tracking: data.tracking || updated[existingIndex].tracking,
+            attendance: data.attendance ?? updated[existingIndex].attendance
           };
           return updated;
         }
         return prev;
       });
+
+      if (data.alerts && data.alerts.length > 0) {
+        setUnreadAlerts((count) => count + data.alerts.length);
+      }
+    };
+
+    /**
+     * Transition events. They are handled by flipping the in-memory flags —
+     * NO refetch, so the map never blinks and offline employees keep their
+     * last known marker (just greyed out).
+     */
+    const applyPresence = (employeeId: string, online: boolean) => {
+      setLiveLocations((prev) =>
+        prev.map((e) =>
+          e.employeeId === employeeId
+            ? { ...e, isOnline: online, isStale: online ? false : e.isStale }
+            : e
+        )
+      );
+      setEmployees((prev) =>
+        prev.map((e) =>
+          e.employeeId === employeeId
+            ? { ...e, isOnline: online, isStale: online ? false : e.isStale }
+            : e
+        )
+      );
+    };
+
+    const handleEmployeeOnline = (data: any) => {
+      if (data?.employeeId) applyPresence(String(data.employeeId), true);
+    };
+
+    const handleEmployeeOffline = (data: any) => {
+      if (data?.employeeId) applyPresence(String(data.employeeId), false);
+    };
+
+    const handleTrackingStart = (data: any) => {
+      if (!data?.employeeId) return;
+      const id = String(data.employeeId);
+      setLiveLocations((prev) =>
+        prev.map((e) =>
+          e.employeeId === id
+            ? {
+                ...e,
+                tracking: { ...(e.tracking || { login: false, attendance: false }), attendance: true },
+                trackingStatus: 'Active'
+              }
+            : e
+        )
+      );
+      setEmployees((prev) =>
+        prev.map((e) =>
+          e.employeeId === id
+            ? { ...e, tracking: { ...(e.tracking || { login: false, attendance: false }), attendance: true } }
+            : e
+        )
+      );
+    };
+
+    const handleTrackingStop = (data: any) => {
+      if (!data?.employeeId) return;
+      const id = String(data.employeeId);
+      const loginContinues = !!data.loginTrackingContinues;
+      setLiveLocations((prev) =>
+        prev.map((e) =>
+          e.employeeId === id
+            ? {
+                ...e,
+                tracking: {
+                  ...(e.tracking || { login: false, attendance: false }),
+                  attendance: false,
+                  // After punch-out login tracking may still be running; if the
+                  // server says so, the employee stays online.
+                  login: loginContinues || !!e.tracking?.login
+                },
+                isOnline: loginContinues || e.isOnline
+              }
+            : e
+        )
+      );
+      setEmployees((prev) =>
+        prev.map((e) =>
+          e.employeeId === id
+            ? {
+                ...e,
+                tracking: {
+                  ...(e.tracking || { login: false, attendance: false }),
+                  attendance: false,
+                  login: loginContinues || !!e.tracking?.login
+                },
+                isOnline: loginContinues || e.isOnline
+              }
+            : e
+        )
+      );
+      fetchStats();
     };
 
     socket.on('tracking:location:update', handleLocationUpdate);
+    socket.on('tracking:employee:online', handleEmployeeOnline);
+    socket.on('tracking:employee:offline', handleEmployeeOffline);
+    socket.on('tracking:start', handleTrackingStart);
+    socket.on('tracking:stop', handleTrackingStop);
     socketListenerRef.current = true;
 
     return () => {
       socket.off('tracking:location:update', handleLocationUpdate);
+      socket.off('tracking:employee:online', handleEmployeeOnline);
+      socket.off('tracking:employee:offline', handleEmployeeOffline);
+      socket.off('tracking:start', handleTrackingStart);
+      socket.off('tracking:stop', handleTrackingStop);
       socketListenerRef.current = false;
     };
-  }, []);
+  }, [mergeLiveLocation, fetchStats]);
 
   const handleEmployeeSelect = (employeeId: string) => {
     setSelectedEmployee(employeeId);
   };
 
-  const departments = Array.from(
-    new Set(employees.map((emp) => emp.department).filter(Boolean))
-  ).sort();
+  const departments = useMemo(
+    () => Array.from(new Set(employees.map((emp) => emp.department).filter(Boolean))).sort(),
+    [employees]
+  );
 
   const filteredEmployees = employees.filter((emp) => {
+    const term = searchTerm.toLowerCase();
     const matchesSearch =
-      emp.employeeName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      emp.employeeEmail.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      emp.employeeId.toLowerCase().includes(searchTerm.toLowerCase());
+      emp.employeeName.toLowerCase().includes(term) ||
+      emp.employeeEmail.toLowerCase().includes(term) ||
+      (emp.employeeCode || '').toLowerCase().includes(term) ||
+      emp.employeeId.toLowerCase().includes(term);
 
-    const matchesDepartment =
-      !departmentFilter || emp.department === departmentFilter;
+    const matchesDepartment = !departmentFilter || emp.department === departmentFilter;
 
     let matchesStatus = true;
     if (statusFilter === 'online') {
@@ -209,18 +395,26 @@ const AdminTracking: React.FC = () => {
     } else if (statusFilter === 'offline') {
       matchesStatus = !emp.isOnline && !emp.isStale;
     } else if (statusFilter === 'stale') {
-      matchesStatus = emp.isStale;
+      matchesStatus = !!emp.isStale;
     }
 
-    return matchesSearch && matchesDepartment && matchesStatus;
+    let matchesSource = true;
+    if (sourceFilter === 'login') matchesSource = !!emp.tracking?.login;
+    else if (sourceFilter === 'attendance') matchesSource = !!emp.tracking?.attendance;
+    else if (sourceFilter === 'punched-in') matchesSource = emp.attendance?.status === 'punched-in';
+
+    return matchesSearch && matchesDepartment && matchesStatus && matchesSource;
   });
 
   const onlineCount = liveLocations.filter((e) => e.isOnline && !e.isStale).length;
   const offlineCount = liveLocations.filter((e) => !e.isOnline).length;
   const staleCount = liveLocations.filter((e) => e.isStale).length;
   const totalCount = liveLocations.length;
+  const loginTrackedCount = liveLocations.filter((e) => e.tracking?.login).length;
+  const attendanceTrackedCount = liveLocations.filter((e) => e.tracking?.attendance).length;
 
-  const selectedEmployeeData = employees.find((e) => e.employeeId === selectedEmployee) ||
+  const selectedEmployeeData =
+    employees.find((e) => e.employeeId === selectedEmployee) ||
     liveLocations.find((e) => e.employeeId === selectedEmployee);
 
   return (
@@ -237,7 +431,7 @@ const AdminTracking: React.FC = () => {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] sm:text-sm">
                 <span className="flex items-center gap-1 text-green-600">
                   <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
-                  {onlineCount} Online
+                  {stats ? stats.online : onlineCount} Online
                 </span>
                 <span className="flex items-center gap-1 text-amber-600">
                   <span className="w-2 h-2 bg-amber-500 rounded-full" />
@@ -245,16 +439,37 @@ const AdminTracking: React.FC = () => {
                 </span>
                 <span className="flex items-center gap-1 text-gray-500">
                   <span className="w-2 h-2 bg-gray-400 rounded-full" />
-                  {offlineCount} Offline
+                  {stats ? stats.offline : offlineCount} Offline
                 </span>
               </div>
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 ml-auto">
-              {/* Total Count */}
-              <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-gray-100 rounded-lg text-xs sm:text-sm">
+              {/* Server-computed stats (real, never hardcoded) */}
+              <div
+                className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-50 rounded-lg text-xs text-blue-700"
+                title="Login tracking / attendance tracking"
+              >
+                <Activity size={14} />
+                <span className="font-semibold">
+                  {stats ? stats.trackedLogin : loginTrackedCount}
+                </span>
+                <span className="opacity-70">login</span>
+                <span className="opacity-40">/</span>
+                <span className="font-semibold">
+                  {stats ? stats.trackedAttendance : attendanceTrackedCount}
+                </span>
+                <span className="opacity-70">attendance</span>
+              </div>
+
+              <div
+                className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 bg-gray-100 rounded-lg text-xs sm:text-sm"
+                title="Total employees with a stored location"
+              >
                 <span className="text-gray-500">Total:</span>
-                <span className="font-semibold text-gray-900">{totalCount}</span>
+                <span className="font-semibold text-gray-900">
+                  {stats ? stats.totalEmployees : totalCount}
+                </span>
               </div>
 
               {/* Alerts Badge */}
@@ -276,6 +491,8 @@ const AdminTracking: React.FC = () => {
                 onClick={() => {
                   fetchLiveLocations();
                   fetchEmployees();
+                  fetchStats();
+                  fetchAlerts();
                 }}
                 className="p-1.5 sm:p-2 text-gray-600 hover:bg-gray-100 rounded-lg"
                 title="Refresh"
@@ -315,7 +532,7 @@ const AdminTracking: React.FC = () => {
             {/* Filters */}
             <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
               {/* Status Filter */}
-              <div className={departments.length > 0 ? 'relative' : 'relative col-span-2'}>
+              <div className="relative">
                 <Filter
                   className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
                   size={15}
@@ -329,6 +546,24 @@ const AdminTracking: React.FC = () => {
                   <option value="online">Online</option>
                   <option value="stale">Stale</option>
                   <option value="offline">Offline</option>
+                </select>
+              </div>
+
+              {/* Tracking-source Filter (login / attendance independence) */}
+              <div className="relative">
+                <Clock
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
+                  size={15}
+                />
+                <select
+                  onChange={(e) => setSourceFilter(e.target.value)}
+                  value={sourceFilter}
+                  className="w-full sm:w-auto pl-8 pr-6 py-1.5 sm:py-2 border border-gray-300 rounded-lg text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="all">All Tracking</option>
+                  <option value="login">Login tracked</option>
+                  <option value="attendance">Attendance tracked</option>
+                  <option value="punched-in">Punched in</option>
                 </select>
               </div>
 
@@ -395,6 +630,7 @@ const AdminTracking: React.FC = () => {
             {/* ---------- Map (top on mobile, right on desktop) ---------- */}
             <div className="order-1 lg:order-2 relative w-full h-[40vh] min-h-[240px] flex-shrink-0 lg:h-full lg:min-h-0 lg:flex-1">
               <EmployeeMap
+                employees={liveLocations}
                 selectedEmployeeId={selectedEmployee || undefined}
                 onEmployeeSelect={handleEmployeeSelect}
                 showRoutes={true}
@@ -430,7 +666,9 @@ const AdminTracking: React.FC = () => {
                               {selectedEmployeeData.employeeName}
                             </h3>
                             <p className="text-[11px] sm:text-xs text-gray-500 truncate">
-                              ID: {selectedEmployeeData.employeeId}
+                              {selectedEmployeeData.employeeCode
+                                ? `ID: ${selectedEmployeeData.employeeCode}`
+                                : `ID: ${selectedEmployeeData.employeeId}`}
                               <span className="hidden sm:inline">
                                 {' '}| {selectedEmployeeData.department || 'No department'}
                               </span>
@@ -445,6 +683,8 @@ const AdminTracking: React.FC = () => {
                             className={`px-2 py-0.5 rounded-full text-[10px] sm:text-xs font-medium flex-shrink-0 ${
                               selectedEmployeeData.isOnline
                                 ? 'bg-green-100 text-green-700'
+                                : selectedEmployeeData.isStale
+                                ? 'bg-amber-100 text-amber-700'
                                 : 'bg-gray-100 text-gray-700'
                             }`}
                           >
@@ -456,6 +696,34 @@ const AdminTracking: React.FC = () => {
                           </span>
                         </div>
                       </div>
+                    </div>
+
+                    {/* Independent tracking conditions */}
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
+                          selectedEmployeeData.tracking?.login
+                            ? 'bg-blue-100 text-blue-700'
+                            : 'bg-gray-100 text-gray-500'
+                        }`}
+                      >
+                        Login {selectedEmployeeData.tracking?.login ? 'on' : 'off'}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
+                          selectedEmployeeData.tracking?.attendance
+                            ? 'bg-indigo-100 text-indigo-700'
+                            : 'bg-gray-100 text-gray-500'
+                        }`}
+                      >
+                        Attendance {selectedEmployeeData.tracking?.attendance ? 'on' : 'off'}
+                      </span>
+                      {selectedEmployeeData.permission &&
+                        selectedEmployeeData.permission !== 'granted' && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-red-100 text-red-700">
+                            Permission: {selectedEmployeeData.permission}
+                          </span>
+                        )}
                     </div>
 
                     <div className="mt-2 space-y-0.5 text-[11px] sm:text-xs">
@@ -497,7 +765,7 @@ const AdminTracking: React.FC = () => {
                       <div className="mt-2 p-1.5 sm:p-2 rounded bg-amber-50 border border-amber-200 flex items-start gap-1">
                         <CheckCircle2 size={12} className="text-amber-600 flex-shrink-0 mt-0.5" />
                         <p className="text-[11px] sm:text-xs text-amber-700">
-                          Location data not available for this employee.
+                          No recent fix for this employee.
                         </p>
                       </div>
                     )}
@@ -514,7 +782,7 @@ const AdminTracking: React.FC = () => {
                   />
                   <input
                     type="text"
-                    placeholder="Search employees..."
+                    placeholder="Search by name, email or code..."
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                     className="w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -567,9 +835,23 @@ const AdminTracking: React.FC = () => {
 
                         {/* Info */}
                         <div className="flex-1 min-w-0">
-                          <h4 className="font-medium text-gray-900 truncate text-sm">
-                            {employee.employeeName}
-                          </h4>
+                          <div className="flex items-center gap-1.5">
+                            <h4 className="font-medium text-gray-900 truncate text-sm">
+                              {employee.employeeName}
+                            </h4>
+                            {employee.tracking?.login && (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full bg-blue-500 flex-shrink-0"
+                                title="Login tracking active"
+                              />
+                            )}
+                            {employee.tracking?.attendance && (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full bg-indigo-500 flex-shrink-0"
+                                title="Attendance tracking active"
+                              />
+                            )}
+                          </div>
                           <p className="text-xs text-gray-500 truncate">
                             {employee.employeeEmail}
                           </p>
@@ -579,10 +861,10 @@ const AdminTracking: React.FC = () => {
                                 <span className="text-green-600">Active now</span>
                               ) : employee.isStale ? (
                                 <span className="text-amber-600">
-                                  Stale - {formatTime(employee.timestamp!)}
+                                  Stale - {formatTime(employee.timestamp)}
                                 </span>
                               ) : (
-                                <span>Last seen: {formatTime(employee.timestamp!)}</span>
+                                <span>Last seen: {formatTime(employee.timestamp)}</span>
                               )}
                             </p>
                             <span className="text-[10px] text-gray-400 flex-shrink-0">

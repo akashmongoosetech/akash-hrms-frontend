@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import LocationMap from './LocationMap';
-import socket from '../../utils/socket';
+import liveTrackingService from '../../services/liveTrackingService';
 import {
   AttendanceLocation,
   AttendanceRecord,
@@ -513,11 +513,13 @@ export default function AttendanceVerificationModal({ isOpen, mode, onClose, onS
         isPunchIn ? 'Punched in successfully. Have a great day!' : 'Punched out successfully.'
       );
 
-      // Emit tracking start/stop event for real-time synchronization
+      // Attendance tracking condition: starts on punch-in, stops on punch-out.
+      // Login tracking is independent and keeps running either way (the
+      // service only stops the GPS watcher when NO condition remains active).
       if (isPunchIn) {
-        socket.emit('tracking:start');
+        await liveTrackingService.start('attendance', 'punch-in');
       } else {
-        socket.emit('tracking:stop');
+        await liveTrackingService.stop('attendance', 'punch-out');
       }
 
       onSuccess?.(result.attendance);

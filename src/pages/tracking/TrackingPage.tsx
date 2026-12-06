@@ -13,12 +13,9 @@ import {
   PowerOff,
   Info
 } from 'lucide-react';
-import {
-  updateLocation,
-  getMyLocation,
-  getLocationStatus
-} from '../../utils/locationApi';
-import { useLocationTracker } from '../../components/tracking/LocationTracker';
+import { getMyLocation, getMyTrackingStatus, type MyTrackingStatus } from '../../utils/locationApi';
+import useLiveTracking from '../../hooks/useLiveTracking';
+import liveTrackingService from '../../services/liveTrackingService';
 import { connectSocket, disconnectSocket } from '../../utils/socket';
 import socket from '../../utils/socket';
 
@@ -32,49 +29,32 @@ interface TrackingStats {
 const TrackingPage: React.FC = () => {
   const { notify } = useToast();
   const [myLocation, setMyLocation] = useState<any>(null);
-  const [locationStatus, setLocationStatus] = useState<any>(null);
-  const [isTracking, setIsTracking] = useState(false);
+  const [locationStatus, setLocationStatus] = useState<MyTrackingStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Single app-scoped tracker: the page only reads state and toggles sessions.
   const {
-    currentPosition,
-    isTracking: hookIsTracking,
+    watching: isTracking,
+    position: currentPosition,
     error: trackerError,
-    permissionStatus,
-    startTracking,
-    stopTracking,
-    refreshLocation
-  } = useLocationTracker(isTracking);
+    permission: permissionStatus,
+    loginActive,
+    attendanceActive,
+    queued,
+    online,
+    lastSentAt,
+  } = useLiveTracking();
 
   // Connect socket and join own room for presence
   useEffect(() => {
     connectSocket();
     socket.emit('tracking:join');
 
-    // Listen for tracking start/stop events from attendance integration
-    const handleTrackingStart = () => {
-      setIsTracking(true);
-    };
-
-    const handleTrackingStop = () => {
-      setIsTracking(false);
-    };
-
-    socket.on('tracking:start', handleTrackingStart);
-    socket.on('tracking:stop', handleTrackingStop);
-
     return () => {
-      socket.off('tracking:start', handleTrackingStart);
-      socket.off('tracking:stop', handleTrackingStop);
       disconnectSocket();
     };
   }, []);
-
-  // Sync hook's isTracking with local state
-  useEffect(() => {
-    setIsTracking(hookIsTracking);
-  }, [hookIsTracking]);
 
   // Fetch my location on mount
   const fetchMyLocation = useCallback(async () => {
@@ -85,22 +65,29 @@ const TrackingPage: React.FC = () => {
         setMyLocation(response.data);
       }
     } catch (err: any) {
-      console.error('Error fetching my location:', err);
-      setError(err.message || 'Failed to load location');
+      // 404 simply means no fix has been stored yet — not an error state.
+      if (err?.response?.status !== 404) {
+        console.error('Error fetching my location:', err);
+        setError(err.message || 'Failed to load location');
+      }
     } finally {
       setLoading(false);
     }
   }, []);
 
-  // Fetch location status on mount
+  // Fetch the employee's own tracking status on mount.
+  //
+  // NOTE: this previously called `getLocationStatus()` with no argument, which
+  // requested `/location/status/undefined` and always failed with a 500. The
+  // employee's own status now comes from GET /location/tracking-status.
   const fetchLocationStatus = useCallback(async () => {
     try {
-      const response = await getLocationStatus();
+      const response = await getMyTrackingStatus();
       if (response.success && response.data) {
         setLocationStatus(response.data);
       }
     } catch (err: any) {
-      console.error('Error fetching location status:', err);
+      console.error('Error fetching tracking status:', err);
     }
   }, []);
 
@@ -109,40 +96,46 @@ const TrackingPage: React.FC = () => {
     fetchLocationStatus();
   }, [fetchMyLocation, fetchLocationStatus]);
 
-  // Handle location updates from the tracker hook
+  // Handle location updates from the shared tracker
   useEffect(() => {
     if (currentPosition) {
-      setMyLocation({
-        ...myLocation,
+      setMyLocation((prev: any) => ({
+        ...prev,
         latitude: currentPosition.latitude,
         longitude: currentPosition.longitude,
         accuracy: currentPosition.accuracy,
         timestamp: currentPosition.timestamp,
         isLatest: true
-      });
+      }));
     }
-  }, [currentPosition, myLocation]);
+  }, [currentPosition]);
 
   // Handle tracking errors
   useEffect(() => {
     if (trackerError) {
       setError(trackerError);
+    } else {
+      setError(null);
     }
   }, [trackerError]);
 
   const handleStartTracking = async () => {
     setError(null);
-    await startTracking();
+    await liveTrackingService.start('login', 'manual');
+    await fetchLocationStatus();
   };
 
   const handleStopTracking = async () => {
-    await stopTracking();
+    // Manual pause stops BOTH conditions; the next punch-in or app reload
+    // re-establishes them.
+    await liveTrackingService.stopAll('manual');
+    await fetchLocationStatus();
   };
 
   const handleRefresh = async () => {
     setError(null);
-    await refreshLocation();
     await fetchMyLocation();
+    await fetchLocationStatus();
   };
 
   const formatTime = (timestamp: string | Date | undefined | null) => {
@@ -157,7 +150,12 @@ const TrackingPage: React.FC = () => {
     return date.toLocaleDateString();
   };
 
-  const isSharingLocation = isTracking && !!currentPosition;
+  const isSharingLocation = loginActive || attendanceActive;
+  const permissionLabel =
+    permissionStatus === 'granted' ? 'Granted' :
+    permissionStatus === 'denied' ? 'Denied' :
+    permissionStatus === 'prompt' ? 'Not Asked' :
+    permissionStatus === 'unsupported' ? 'Unsupported' : 'Unknown';
 
   return (
     <div className="p-6 bg-gray-50 min-h-screen">
@@ -172,7 +170,7 @@ const TrackingPage: React.FC = () => {
           </div>
           <div className="flex items-center gap-2">
             <Button
-              variant="outline"
+              variant="secondary"
               size="sm"
               onClick={handleRefresh}
               disabled={loading}
@@ -240,9 +238,7 @@ const TrackingPage: React.FC = () => {
                 Permission
               </p>
               <p className="text-lg font-bold text-gray-900">
-                {permissionStatus === 'granted' ? 'Granted' :
-                 permissionStatus === 'denied' ? 'Denied' :
-                 permissionStatus === 'prompt' ? 'Not Asked' : 'Unknown'}
+                {permissionLabel}
               </p>
             </div>
           </div>
@@ -305,18 +301,48 @@ const TrackingPage: React.FC = () => {
           </div>
         )}
 
-        {permissionStatus === 'blocked' && (
+        {permissionStatus === 'unsupported' && (
           <div className="mt-4 p-3 rounded-lg bg-red-50 border border-red-200">
             <div className="flex items-start gap-2">
               <AlertCircle size={16} className="text-red-600 mt-0.5" />
               <div>
                 <p className="text-sm text-red-600">
-                  Location permission permanently blocked. Change settings in your browser.
+                  Geolocation is not supported by this browser.
                 </p>
               </div>
             </div>
           </div>
         )}
+
+        {/* Independent condition states: login tracking survives punch-out. */}
+        <div className="mt-4 flex flex-wrap gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
+              loginActive
+                ? 'border-green-200 bg-green-50 text-green-700'
+                : 'border-gray-200 bg-gray-50 text-gray-500'
+            }`}
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${loginActive ? 'bg-green-500' : 'bg-gray-400'}`} />
+            Login tracking {loginActive ? 'on' : 'off'}
+          </span>
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
+              attendanceActive
+                ? 'border-blue-200 bg-blue-50 text-blue-700'
+                : 'border-gray-200 bg-gray-50 text-gray-500'
+            }`}
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${attendanceActive ? 'bg-blue-500' : 'bg-gray-400'}`} />
+            Attendance tracking {attendanceActive ? 'on' : 'off'}
+          </span>
+          {!online && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-700">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+              Offline — {queued} fix{queued === 1 ? '' : 'es'} queued
+            </span>
+          )}
+        </div>
 
         {!isTracking && (
           <div className="mt-4 p-3 rounded-lg bg-blue-50 border border-blue-200">
@@ -333,7 +359,7 @@ const TrackingPage: React.FC = () => {
       </Card>
 
       {/* Current Location Details */}
-      {currentPosition || myLocation && (
+      {(currentPosition || myLocation) && (
         <Card className="p-6 mb-6">
           <h3 className="text-lg font-medium text-gray-900 mb-4">Current Location</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -385,16 +411,36 @@ const TrackingPage: React.FC = () => {
             <div className="flex items-center justify-between p-3 rounded-lg bg-gray-50">
               <span className="text-sm text-gray-500">Online Status</span>
               <StatusBadge
-                status={locationStatus.isOnline ? 'online' : 'offline'}
+                status={locationStatus.latest?.isOnline ? 'online' : 'offline'}
                 size="sm"
               />
             </div>
-            {locationStatus.lastSeen && (
+            {locationStatus.latest?.timestamp && (
               <div className="flex items-center justify-between p-3 rounded-lg bg-gray-50">
                 <span className="text-sm text-gray-500">Last Seen</span>
-                <span className="text-sm font-medium text-gray-900">{formatTime(locationStatus.lastSeen)}</span>
+                <span className="text-sm font-medium text-gray-900">
+                  {formatTime(locationStatus.latest.timestamp)}
+                </span>
               </div>
             )}
+            <div className="flex items-center justify-between p-3 rounded-lg bg-gray-50">
+              <span className="text-sm text-gray-500">Login session</span>
+              <span className="text-sm font-medium text-gray-900">
+                {locationStatus.login.active
+                  ? `Active since ${formatTime(locationStatus.login.startedAt)}`
+                  : 'Inactive'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between p-3 rounded-lg bg-gray-50">
+              <span className="text-sm text-gray-500">Attendance session</span>
+              <span className="text-sm font-medium text-gray-900">
+                {locationStatus.attendance.active
+                  ? `Active since ${formatTime(locationStatus.attendance.startedAt)}`
+                  : locationStatus.attendance.punchInTime
+                    ? `Not tracking (${formatTime(locationStatus.attendance.punchInTime)} punch-in)`
+                    : 'Inactive'}
+              </span>
+            </div>
           </div>
         </Card>
       )}

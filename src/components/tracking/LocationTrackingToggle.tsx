@@ -1,22 +1,26 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useLocationTracker } from './LocationTracker';
 import { MapPin, Navigation, Power, PowerOff, RefreshCw, AlertCircle, Info } from 'lucide-react';
 
 const LocationTrackingToggle: React.FC = () => {
-  const [isTracking, setIsTracking] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
-  
+
   const {
     currentPosition,
+    isTracking,
     error,
     permissionStatus,
     startTracking,
     stopTracking,
     refreshLocation
-  } = useLocationTracker(isTracking);
+  } = useLocationTracker(false);
 
   const handleToggle = () => {
-    setIsTracking(!isTracking);
+    if (isTracking) {
+      void stopTracking();
+    } else {
+      void startTracking();
+    }
   };
 
   const handleRefresh = async () => {
@@ -26,7 +30,7 @@ const LocationTrackingToggle: React.FC = () => {
   // Derive tracking status display
   const trackingStatus = {
     isTracking,
-    hasPermission: permissionStatus !== 'denied' && permissionStatus !== 'blocked',
+    hasPermission: permissionStatus !== 'denied' && permissionStatus !== 'unsupported',
     hasPosition: !!currentPosition,
     error,
     displayColor: () => {
@@ -50,7 +54,7 @@ const LocationTrackingToggle: React.FC = () => {
         return 'Tracking...';
       }
       if (permissionStatus === 'denied') return 'Permission Denied';
-      if (permissionStatus === 'blocked') return 'Permission Blocked';
+      if (permissionStatus === 'unsupported') return 'Geolocation Unsupported';
       return 'Not Tracking';
     },
   };
@@ -95,10 +99,10 @@ const LocationTrackingToggle: React.FC = () => {
         </div>
       )}
 
-      {permissionStatus === 'blocked' && (
+      {permissionStatus === 'unsupported' && (
         <div className="bg-red-50 border border-red-200 rounded-lg p-3 mb-4">
           <p className="text-sm text-red-600">
-            <AlertCircle size={16} className="mr-1" /> Location permission permanently blocked. Change settings in your browser.
+            <AlertCircle size={16} className="mr-1" /> Geolocation is not supported by this browser.
           </p>
         </div>
       )}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import API from '../../utils/api';
+import API, { SESSION_EXPIRED_FLAG } from '../../utils/api';
 import {
   AlertCircle,
   ArrowRight,
@@ -26,6 +26,15 @@ export default function LoginPage() {
   const navigate = useNavigate();
 
   useEffect(() => {
+    // Explain an interceptor-driven logout: the token expired while the page
+    // was open, so utils/api.ts cleared the session and redirected here. The
+    // flag is written before the redirect so it survives the navigation —
+    // a toast would be destroyed with Layout's <Toaster /> on unmount.
+    if (sessionStorage.getItem(SESSION_EXPIRED_FLAG) === '1') {
+      sessionStorage.removeItem(SESSION_EXPIRED_FLAG);
+      setServerError('Your session has expired. Please log in again.');
+    }
+
     const token = localStorage.getItem('token');
     if (token) {
       navigate('/dashboard', { replace: true });

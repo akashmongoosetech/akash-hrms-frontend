@@ -54,8 +54,8 @@ const CategoriesPage: React.FC = () => {
               <Folder className="h-4 w-4 text-primary" />
               <span className="text-sm text-gray-500">Create Category</span>
             </div>
-          </Card>
-        </div>
+          </div>
+        </Card>
       </div>
 
       {/* Category Stats */}

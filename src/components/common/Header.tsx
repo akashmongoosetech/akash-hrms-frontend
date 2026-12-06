@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { Avatar, AvatarImage, AvatarFallback } from "../ui/avatar";
 import socket, { disconnectSocket } from "../../utils/socket";
+import liveTrackingService from "../../services/liveTrackingService";
 import { formatDate } from "../../Common/Commonfunction";
 import TextCKeditor from '../../components/common/TextCKeditor';
 import API from '../../utils/api';
@@ -481,6 +482,7 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
             );
             // Clear invalid user data from localStorage
             if (response.status === 404) {
+              void liveTrackingService.stopAll('server-logout');
               localStorage.removeItem("token");
               localStorage.removeItem("role");
               localStorage.removeItem("userId");
@@ -593,13 +595,17 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
   const userPhoto = userData?.photo || null;
 
   const handleLogout = () => {
-    // Close the authenticated socket before clearing the token.
-    disconnectSocket();
-    localStorage.removeItem("token");
-    localStorage.removeItem("role");
-    localStorage.removeItem("userId");
-    localStorage.removeItem("userName");
-    navigate("/login");
+    // Stop live location tracking BEFORE the token disappears: the server
+    // call needs the Authorization header to close the sessions.
+    void liveTrackingService.stopAll('logout').finally(() => {
+      // Close the authenticated socket before clearing the token.
+      disconnectSocket();
+      localStorage.removeItem("token");
+      localStorage.removeItem("role");
+      localStorage.removeItem("userId");
+      localStorage.removeItem("userName");
+      navigate("/login");
+    });
   };
 
   const handlePunch = async () => {

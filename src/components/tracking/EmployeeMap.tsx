@@ -1,22 +1,19 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   GoogleMap,
   useJsApiLoader,
   Marker,
   Polyline,
   Circle,
-  InfoWindow,
-  LoadingElement
+  InfoWindow
 } from '@react-google-maps/api';
 import {
-  getLiveLocations,
   getGeoFences,
   getLocationHistory,
   EmployeeLocation,
   GeoFenceData,
   LocationHistory
 } from '../../utils/locationApi';
-import socket, { connectSocket } from '../../utils/socket';
 
 // Google Maps configuration
 const mapContainerStyle = {
@@ -45,29 +42,91 @@ const mapOptions = {
 };
 
 interface EmployeeMapProps {
+  /**
+   * Live employees, owned by AdminTracking (the single state owner).
+   *
+   * The map never fetches `/location/live` itself and never registers its own
+   * socket listener — otherwise two listeners double-updated two copies of the
+   * same state and markers could disagree with the sidebar list.
+   */
+  employees: EmployeeLocation[];
+  loading?: boolean;
   selectedEmployeeId?: string;
   onEmployeeSelect?: (employeeId: string) => void;
   showRoutes?: boolean;
   showGeoFences?: boolean;
 }
 
+const formatTime = (timestamp: string) => {
+  const date = new Date(timestamp);
+  const now = new Date();
+  const diff = Math.floor((now.getTime() - date.getTime()) / 1000);
+
+  if (diff < 60) return 'Just now';
+  if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} hours ago`;
+  return date.toLocaleDateString();
+};
+
+/**
+ * Marker icon, memoized per (color, selected) pair.
+ *
+ * Building the SVG string + `google.maps.Symbol` on every render (and on
+ * every socket update) churned the map's icon cache; markers flickered while
+ * locations streamed in.
+ */
+const iconCache = new Map<string, google.maps.Symbol>();
+const buildIcon = (color: string, selected: boolean): google.maps.Symbol => {
+  const key = `${color}:${selected ? 'sel' : 'def'}`;
+  const cached = iconCache.get(key);
+  if (cached) return cached;
+
+  const size = selected ? 40 : 32;
+  const svg = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="${color}" stroke="white" stroke-width="2">
+      <circle cx="12" cy="12" r="8"/>
+      <circle cx="12" cy="12" r="3" fill="white"/>
+      ${selected ? '<path d="M12 6v6l4 2" stroke="white" stroke-width="2" stroke-linecap="round"/><path d="M12 6v6l-4 2" stroke="white" stroke-width="2" stroke-linecap="round"/>' : ''}
+    </svg>`;
+
+  const symbol: google.maps.Symbol = {
+    path: `M0,0`, // placeholder, replaced below via icon object
+    // The SVG URL form is used instead of `path`; declared as a Symbol-shaped
+    // object so the Google Maps typings stay happy.
+    url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
+    scaledSize: new google.maps.Size(size, size),
+    anchor: new google.maps.Point(size / 2, size / 2),
+    fillColor: color,
+    fillOpacity: 1,
+    strokeWeight: 1,
+    strokeColor: color
+  } as unknown as google.maps.Symbol;
+
+  iconCache.set(key, symbol);
+  return symbol;
+};
+
+const markerColorFor = (employee: EmployeeLocation): string => {
+  if (employee.isOnline && !employee.isStale) return '#22c55e';
+  if (employee.isStale) return '#9ca3af';
+  return '#f59e0b';
+};
+
 const EmployeeMap: React.FC<EmployeeMapProps> = ({
+  employees,
+  loading: externalLoading = false,
   selectedEmployeeId,
   onEmployeeSelect,
   showRoutes = true,
   showGeoFences = true
 }) => {
-  const [employees, setEmployees] = useState<EmployeeLocation[]>([]);
   const [geoFences, setGeoFences] = useState<GeoFenceData[]>([]);
   const [routeHistory, setRouteHistory] = useState<LocationHistory[]>([]);
-  const [map, setMap] = useState<google.maps.Map | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [mapCenter, setMapCenter] = useState(defaultCenter);
   const [zoom, setZoom] = useState(12);
   const [infoWindowPos, setInfoWindowPos] = useState<{ lat: number; lng: number } | null>(null);
   const [infoWindowEmployee, setInfoWindowEmployee] = useState<EmployeeLocation | null>(null);
-  const socketListenerRef = useRef<boolean>(false);
+  const centeredOnceRef = useRef(false);
 
   const googleMapsKey = (import.meta as any).env.VITE_GOOGLE_MAPS_API_KEY || '';
 
@@ -76,62 +135,35 @@ const EmployeeMap: React.FC<EmployeeMapProps> = ({
     libraries: ['geometry']
   });
 
-  const formatTime = (timestamp: string) => {
-    const date = new Date(timestamp);
-    const now = new Date();
-    const diff = Math.floor((now.getTime() - date.getTime()) / 1000);
+  // Geofences change rarely: fetch on mount / when the toggle flips.
+  useEffect(() => {
+    if (!showGeoFences) return;
+    let cancelled = false;
+    getGeoFences()
+      .then((response) => {
+        if (!cancelled && response.success) setGeoFences(response.data);
+      })
+      .catch((err) => {
+        console.error('Error fetching geofences:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showGeoFences]);
 
-    if (diff < 60) return 'Just now';
-    if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
-    if (diff < 86400) return `${Math.floor(diff / 3600)} hours ago`;
-    return date.toLocaleDateString();
-  };
-
-  // Fetch initial data
-  const fetchData = useCallback(async () => {
-    try {
-      setLoading(true);
-
-      // Fetch live locations
-      const locationsResponse = await getLiveLocations();
-      if (locationsResponse.success) {
-        setEmployees(locationsResponse.data);
-
-        // Center map on selected employee if available
-        if (selectedEmployeeId) {
-          const selectedEmployee = locationsResponse.data.find((e: EmployeeLocation) => e.employeeId === selectedEmployeeId);
-          if (selectedEmployee) {
-            setMapCenter({ lat: selectedEmployee.latitude, lng: selectedEmployee.longitude });
-            setZoom(15);
-          }
-        } else if (locationsResponse.data.length > 0) {
-          // Center map on first online employee if no selected employee
-          const onlineEmployees = locationsResponse.data.filter((e: EmployeeLocation) => e.isOnline);
-          if (onlineEmployees.length > 0) {
-            setMapCenter({ lat: onlineEmployees[0].latitude, lng: onlineEmployees[0].longitude });
-          } else {
-            setMapCenter({ lat: locationsResponse.data[0].latitude, lng: locationsResponse.data[0].longitude });
-          }
-        }
-      }
-
-      // Fetch geofences
-      if (showGeoFences) {
-        const geoFencesResponse = await getGeoFences();
-        if (geoFencesResponse.success) {
-          setGeoFences(geoFencesResponse.data);
-        }
-      }
-
-      setLoading(false);
-    } catch (err: any) {
-      console.error('Error fetching data:', err);
-      setError(err.message || 'Failed to fetch data');
-      setLoading(false);
+  // Center once on the first available employee (never on every update —
+  // that would fight the admin while they pan the map).
+  useEffect(() => {
+    if (centeredOnceRef.current || employees.length === 0) return;
+    centeredOnceRef.current = true;
+    const target = employees.find((e) => e.isOnline) || employees[0];
+    if (typeof target.latitude === 'number' && typeof target.longitude === 'number') {
+      setMapCenter({ lat: target.latitude, lng: target.longitude });
+      setZoom(12);
     }
-  }, [showGeoFences, selectedEmployeeId]);
+  }, [employees]);
 
-  // Fetch route history for selected employee
+  // Route history for the selected employee.
   const fetchRouteHistory = useCallback(async (employeeId: string) => {
     try {
       const response = await getLocationHistory(employeeId);
@@ -143,111 +175,34 @@ const EmployeeMap: React.FC<EmployeeMapProps> = ({
     }
   }, []);
 
-  // Handle employee selection
   useEffect(() => {
     if (selectedEmployeeId) {
       fetchRouteHistory(selectedEmployeeId);
-
-      const employee = employees.find(e => e.employeeId === selectedEmployeeId);
-      if (employee) {
+      const employee = employees.find((e) => e.employeeId === selectedEmployeeId);
+      if (employee && typeof employee.latitude === 'number') {
         setMapCenter({ lat: employee.latitude, lng: employee.longitude });
         setZoom(15);
-      } else {
-        const onlineEmployees = employees.filter((e: EmployeeLocation) => e.isOnline);
-        if (onlineEmployees.length > 0) {
-          setMapCenter({ lat: onlineEmployees[0].latitude, lng: onlineEmployees[0].longitude });
-          setZoom(12);
-        }
       }
     } else {
       setRouteHistory([]);
     }
-  }, [selectedEmployeeId, fetchRouteHistory, employees]);
+    // Intentionally NOT depending on `employees`: re-centering on every live
+    // update would yank the map away from wherever the admin is looking.
+    // Selection changes still re-center (handled above via selectedEmployeeId).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedEmployeeId, fetchRouteHistory]);
 
-  // Connect socket on mount
-  useEffect(() => {
-    connectSocket();
-    return () => {
-      // Don't disconnect on unmount - shared socket instance
-    };
-  }, []);
-
-  // Initial data fetch
-  useEffect(() => {
-    fetchData();
-  }, [fetchData]);
-
-  // Socket.io real-time updates (prevent duplicate listeners)
-  useEffect(() => {
-    if (!isLoaded || socketListenerRef.current) return;
-
-    const handleLocationUpdate = (data: any) => {
-      setEmployees((prev) => {
-        const existingIndex = prev.findIndex((e) => e.employeeId === data.employeeId);
-
-        if (existingIndex >= 0) {
-          const updated = [...prev];
-          updated[existingIndex] = {
-            ...updated[existingIndex],
-            latitude: data.location.latitude,
-            longitude: data.location.longitude,
-            accuracy: data.location.accuracy,
-            altitude: data.location.altitude,
-            heading: data.location.heading,
-            speed: data.location.speed,
-            timestamp: data.location.timestamp,
-            isOnline: true,
-            trackingStatus: data.location.trackingStatus || 'Active'
-          };
-          return updated;
-        } else {
-          return [...prev, {
-            _id: data.employeeId,
-            employeeId: data.employeeId,
-            employeeName: `${data.employee?.firstName || ''} ${data.employee?.lastName || ''}`.trim() || 'Unknown Employee',
-            employeeEmail: data.employee?.email || '',
-            employeePhoto: data.employee?.photo,
-            latitude: data.location.latitude,
-            longitude: data.location.longitude,
-            accuracy: data.location.accuracy,
-            altitude: data.location.altitude || 0,
-            heading: data.location.heading || 0,
-            speed: data.location.speed || 0,
-            timestamp: data.location.timestamp,
-            isOnline: true,
-            trackingStatus: data.location.trackingStatus || 'Active'
-          }];
-        }
-      });
-
-      if (data.alerts && data.alerts.length > 0) {
-        data.alerts.forEach((alert: any) => {
-          console.log('GeoFence Alert:', alert);
-        });
-      }
-    };
-
-    socket.on('tracking:location:update', handleLocationUpdate);
-    socketListenerRef.current = true;
-
-    return () => {
-      socket.off('tracking:location:update', handleLocationUpdate);
-      socketListenerRef.current = false;
-    };
-  }, [isLoaded]);
-
-  // Periodic refresh
-  useEffect(() => {
-    const interval = setInterval(() => {
-      fetchData();
-    }, 30000);
-
-    return () => clearInterval(interval);
-  }, [fetchData]);
-
-  const onMapLoad = (mapInstance: google.maps.Map) => {
-    setMap(mapInstance);
+  const onMapLoad = (_mapInstance: google.maps.Map) => {
+    // Kept for future use (e.g. programmatic pan). The map instance is not
+    // stored: centering is driven entirely by state.
   };
+
+  // Keep the open popup in sync with streamed updates instead of showing a
+  // frozen snapshot from when it was opened.
+  const liveInfoEmployee = useMemo(() => {
+    if (!infoWindowEmployee) return null;
+    return employees.find((e) => e.employeeId === infoWindowEmployee.employeeId) || infoWindowEmployee;
+  }, [infoWindowEmployee, employees]);
 
   if (loadError) {
     return (
@@ -265,30 +220,27 @@ const EmployeeMap: React.FC<EmployeeMapProps> = ({
       <div className="flex items-center justify-center h-full bg-gray-100">
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500 mx-auto"></div>
-          <p className="mt-2 text-gray-600">Loading map...</p>
+          <p className="mt-2 text-gray-500">Loading map...</p>
         </div>
       </div>
     );
   }
 
   const hasEmployees = employees.length > 0;
-  const onlineCount = employees.filter((e) => e.isOnline).length;
 
   return (
     <div className="relative w-full h-full">
       {/* Empty State */}
       {!hasEmployees && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-gray-50">
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-gray-50 z-10">
           <div className="w-24 h-24 rounded-full bg-gray-200 flex items-center justify-center mb-4">
             <MapPinOffIcon />
           </div>
           <h3 className="text-lg font-medium text-gray-900 mb-2">No Employees Tracking</h3>
-          <p className="text-sm text-gray-500 mb-4">
-            No employee location data is currently available. Employees will appear here once they punch in and authorize location tracking.
+          <p className="text-sm text-gray-500 mb-4 px-6 text-center">
+            No employee location data is currently available. Employees appear here as soon as
+            they log in and authorize location tracking.
           </p>
-          {onlineCount === 0 && hasEmployees === false && (
-            <p className="text-xs text-gray-400">Ask employees to punch in and enable location sharing.</p>
-          )}
         </div>
       )}
 
@@ -302,12 +254,11 @@ const EmployeeMap: React.FC<EmployeeMapProps> = ({
       >
         {/* Employee Markers */}
         {employees.map((employee) => {
+          if (typeof employee.latitude !== 'number' || typeof employee.longitude !== 'number') {
+            return null;
+          }
           const isSelected = employee.employeeId === selectedEmployeeId;
-          const isOnline = employee.isOnline;
-          const accuracy = employee.accuracy || 0;
-          const isStale = employee.trackingStatus === 'Stale' || !employee.isOnline;
-
-          const markerColor = isStale ? '#9ca3af' : isOnline ? '#22c55e' : '#f59e0b';
+          const color = markerColorFor(employee);
 
           return (
             <Marker
@@ -318,25 +269,16 @@ const EmployeeMap: React.FC<EmployeeMapProps> = ({
                 setInfoWindowPos({ lat: employee.latitude, lng: employee.longitude });
                 setInfoWindowEmployee(employee);
               }}
-              icon={{
-                url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(`
-                  <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="${markerColor}" stroke="white" stroke-width="2">
-                    <circle cx="12" cy="12" r="8"/>
-                    <circle cx="12" cy="12" r="3" fill="white"/>
-                    ${isSelected ? '<path d="M12 6v6l4 2" stroke="white" stroke-width="2" stroke-linecap="round"/><path d="M12 6v6l-4 2" stroke="white" stroke-width="2" stroke-linecap="round"/>' : ''}
-                  </svg>
-                `)}`,
-                scaledSize: new google.maps.Size(isSelected ? 40 : 32, isSelected ? 40 : 32),
-                anchor: new google.maps.Point(isSelected ? 20 : 16, isSelected ? 20 : 16)
-              }}
+              icon={buildIcon(color, isSelected) as any}
               title={employee.employeeName}
+              zIndex={isSelected ? 20 : 10}
             />
           );
         })}
 
         {/* Accuracy Circles */}
         {employees.map((employee) => {
-          if (!employee.isOnline || !employee.latitude || !employee.longitude) return null;
+          if (!employee.isOnline || typeof employee.latitude !== 'number') return null;
           const accuracy = employee.accuracy || 0;
           return (
             <Circle
@@ -386,7 +328,7 @@ const EmployeeMap: React.FC<EmployeeMapProps> = ({
           ))}
 
         {/* Info Window */}
-        {infoWindowPos && infoWindowEmployee && (
+        {infoWindowPos && liveInfoEmployee && (
           <InfoWindow
             position={infoWindowPos}
             onCloseClick={() => {
@@ -394,50 +336,94 @@ const EmployeeMap: React.FC<EmployeeMapProps> = ({
               setInfoWindowEmployee(null);
             }}
           >
-            <div className="p-2 min-w-[200px]">
+            <div className="p-2 min-w-[220px]">
               <div className="flex items-start gap-2 mb-2">
-                {infoWindowEmployee.employeePhoto ? (
+                {liveInfoEmployee.employeePhoto ? (
                   <img
-                    src={infoWindowEmployee.employeePhoto}
-                    alt={infoWindowEmployee.employeeName}
+                    src={liveInfoEmployee.employeePhoto}
+                    alt={liveInfoEmployee.employeeName}
                     className="w-12 h-12 rounded-full object-cover border-2 border-white shadow-sm"
                   />
                 ) : (
                   <div className="w-12 h-12 rounded-full bg-gray-300 flex items-center justify-center text-gray-500 font-medium text-sm">
-                    {infoWindowEmployee.employeeName.charAt(0).toUpperCase()}
+                    {liveInfoEmployee.employeeName.charAt(0).toUpperCase()}
                   </div>
                 )}
                 <div className="flex-1 min-w-0">
-                  <h4 className="font-semibold text-gray-900 text-sm">{infoWindowEmployee.employeeName}</h4>
-                  <p className="text-xs text-gray-500 truncate">ID: {infoWindowEmployee.employeeId}</p>
-                  {infoWindowEmployee.department && (
-                    <p className="text-xs text-gray-500">{infoWindowEmployee.department}</p>
+                  <h4 className="font-semibold text-gray-900 text-sm">{liveInfoEmployee.employeeName}</h4>
+                  {liveInfoEmployee.employeeCode && (
+                    <p className="text-xs text-gray-500">Code: {liveInfoEmployee.employeeCode}</p>
+                  )}
+                  {liveInfoEmployee.department && (
+                    <p className="text-xs text-gray-500">{liveInfoEmployee.department}</p>
+                  )}
+                  {liveInfoEmployee.role && (
+                    <p className="text-[11px] text-gray-400">{liveInfoEmployee.role}</p>
                   )}
                 </div>
               </div>
+
               <div className="space-y-1 text-xs">
                 <div className="flex justify-between">
                   <span className="text-gray-500">Status:</span>
-                  <span className={`font-medium ${infoWindowEmployee.isOnline ? 'text-green-600' : 'text-gray-500'}`}>
-                    {infoWindowEmployee.isOnline ? 'Online' : infoWindowEmployee.trackingStatus === 'Stale' ? 'Stale' : 'Offline'}
+                  <span className={`font-medium ${liveInfoEmployee.isOnline ? 'text-green-600' : liveInfoEmployee.isStale ? 'text-amber-600' : 'text-gray-500'}`}>
+                    {liveInfoEmployee.isOnline ? 'Online' : liveInfoEmployee.isStale ? 'Stale' : 'Offline'}
+                  </span>
+                </div>
+
+                {/* Independent tracking conditions */}
+                <div className="flex justify-between gap-2">
+                  <span className="text-gray-500">Login tracking:</span>
+                  <span className={`font-medium ${liveInfoEmployee.tracking?.login ? 'text-blue-600' : 'text-gray-400'}`}>
+                    {liveInfoEmployee.tracking?.login ? 'Active' : 'Off'}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-gray-500">Attendance:</span>
+                  <span className={`font-medium ${liveInfoEmployee.tracking?.attendance ? 'text-indigo-600' : 'text-gray-400'}`}>
+                    {liveInfoEmployee.tracking?.attendance
+                      ? 'Tracking'
+                      : liveInfoEmployee.attendance?.status === 'punched-in'
+                        ? 'Punched in'
+                        : 'Off'}
+                  </span>
+                </div>
+
+                {liveInfoEmployee.permission && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-gray-500">Permission:</span>
+                    <span className={`font-medium ${
+                      liveInfoEmployee.permission === 'granted'
+                        ? 'text-green-600'
+                        : liveInfoEmployee.permission === 'denied'
+                          ? 'text-red-600'
+                          : 'text-gray-500'
+                    }`}>
+                      {liveInfoEmployee.permission}
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Coordinates:</span>
+                  <span className="font-mono text-[10px]">
+                    {Number(liveInfoEmployee.latitude).toFixed(6)}, {Number(liveInfoEmployee.longitude).toFixed(6)}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-gray-500">Latitude:</span>
-                  <span className="font-mono text-[10px]">{infoWindowEmployee.latitude.toFixed(6)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-gray-500">Longitude:</span>
-                  <span className="font-mono text-[10px]">{infoWindowEmployee.longitude.toFixed(6)}</span>
-                </div>
-                <div className="flex justify-between">
                   <span className="text-gray-500">Accuracy:</span>
-                  <span className="font-mono text-[10px]">±{Math.round(infoWindowEmployee.accuracy)}m</span>
+                  <span className="font-mono text-[10px]">±{Math.round(liveInfoEmployee.accuracy || 0)}m</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-gray-500">Updated:</span>
-                  <span className="font-mono text-[10px]">{formatTime(infoWindowEmployee.timestamp)}</span>
+                  <span className="font-mono text-[10px]">{formatTime(liveInfoEmployee.timestamp)}</span>
                 </div>
+                {liveInfoEmployee.attendance?.punchInTime && (
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Punch in:</span>
+                    <span className="font-mono text-[10px]">{formatTime(liveInfoEmployee.attendance.punchInTime)}</span>
+                  </div>
+                )}
               </div>
             </div>
           </InfoWindow>
@@ -445,16 +431,9 @@ const EmployeeMap: React.FC<EmployeeMapProps> = ({
       </GoogleMap>
 
       {/* Loading overlay */}
-      {loading && (
+      {externalLoading && (
         <div className="absolute top-4 left-1/2 transform -translate-x-1/2 bg-white px-4 py-2 rounded-lg shadow-md">
           <span className="text-sm text-gray-600">Updating locations...</span>
-        </div>
-      )}
-
-      {/* Error message */}
-      {error && (
-        <div className="absolute top-4 left-1/2 transform -translate-x-1/2 bg-red-100 border border-red-400 px-4 py-2 rounded-lg">
-          <span className="text-sm text-red-600">{error}</span>
         </div>
       )}
 
@@ -467,7 +446,7 @@ const EmployeeMap: React.FC<EmployeeMapProps> = ({
         </div>
         <div className="flex items-center gap-2 mb-1">
           <span className="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
-          <span className="text-[10px] text-gray-600">Idle</span>
+          <span className="text-[10px] text-gray-600">Idle / no fix yet</span>
         </div>
         <div className="flex items-center gap-2">
           <span className="w-2.5 h-2.5 rounded-full bg-gray-400"></span>

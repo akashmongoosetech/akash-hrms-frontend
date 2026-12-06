@@ -5,7 +5,21 @@ export interface LocationData {
   latitude: number;
   longitude: number;
   accuracy?: number;
+  altitude?: number | null;
+  heading?: number | null;
+  speed?: number | null;
   timestamp?: string;
+  address?: string;
+  deviceInfo?: Record<string, unknown>;
+  /** Which tracking condition produced this fix. */
+  trackingSource?: 'login' | 'attendance';
+}
+
+export interface AttendanceSummary {
+  id?: string;
+  status: string;
+  punchInTime: string;
+  punchOutTime?: string | null;
 }
 
 export interface EmployeeLocation {
@@ -14,6 +28,7 @@ export interface EmployeeLocation {
   employeeName: string;
   employeeEmail: string;
   employeePhoto?: string;
+  employeeCode?: string | null;
   latitude: number;
   longitude: number;
   accuracy: number;
@@ -21,6 +36,12 @@ export interface EmployeeLocation {
   isOnline: boolean;
   isStale?: boolean;
   trackingStatus?: string;
+  trackingSource?: 'login' | 'attendance';
+  /** Which tracking conditions are active right now. */
+  tracking?: { login: boolean; attendance: boolean };
+  attendance?: AttendanceSummary | null;
+  /** Browser geolocation permission state reported by the employee's device. */
+  permission?: string;
   department?: string;
   role?: string;
 }
@@ -135,6 +156,87 @@ export const getCurrentLocation = async (employeeId: string) => {
 export const getLocationStatus = async (employeeId: string) => {
   const response = await API.get(`/location/status/${employeeId}`);
   return response.data;
+};
+
+// ---------------------------------------------------------------------------
+// Tracking lifecycle (Phase 2: independent login + attendance tracking)
+// ---------------------------------------------------------------------------
+
+export type TrackingSource = 'login' | 'attendance';
+
+export interface TrackingSessionInfo {
+  active: boolean;
+  startedAt?: string;
+  lastLocationAt?: string | null;
+  sessionId?: string;
+  punchInTime?: string | null;
+  punchOutTime?: string | null;
+  status?: string;
+}
+
+export interface MyTrackingStatus {
+  login: TrackingSessionInfo;
+  attendance: TrackingSessionInfo;
+  permission: string;
+  permissionUpdatedAt?: string | null;
+  latest: {
+    latitude: number;
+    longitude: number;
+    accuracy: number;
+    timestamp: string;
+    trackingSource: TrackingSource;
+    isOnline: boolean;
+    isStale: boolean;
+  } | null;
+}
+
+export interface TrackingStats {
+  totalEmployees: number;
+  online: number;
+  offline: number;
+  tracked: number;
+  trackedLogin: number;
+  trackedAttendance: number;
+  punchedIn: number;
+  punchedOut: number;
+  withLocation: number;
+  noLocationData: number;
+  permissionUnavailable: number;
+  attendanceSessionsToday: number;
+  freshnessThresholdMs: number;
+  generatedAt: string;
+}
+
+/** Start (or re-open) a tracking session for the logged-in employee. */
+export const startTrackingSession = async (source: TrackingSource, reason?: string) => {
+  const response = await API.post('/location/session/start', { source, reason });
+  return response.data;
+};
+
+/** Stop a tracking session (idempotent). */
+export const stopTrackingSession = async (source: TrackingSource, reason?: string) => {
+  const response = await API.post('/location/session/stop', { source, reason });
+  return response.data;
+};
+
+/** Report the browser geolocation permission state (never a coordinate). */
+export const reportLocationPermission = async (
+  state: 'granted' | 'denied' | 'prompt' | 'unsupported' | 'unavailable' | 'unknown'
+) => {
+  const response = await API.post('/location/permission', { state });
+  return response.data;
+};
+
+/** The employee's own session/permission/freshness status. */
+export const getMyTrackingStatus = async () => {
+  const response = await API.get('/location/tracking-status');
+  return response.data as { success: boolean; data: MyTrackingStatus };
+};
+
+/** Real dashboard statistics (Admin / SuperAdmin). */
+export const getTrackingStats = async () => {
+  const response = await API.get('/location/stats');
+  return response.data as { success: boolean; data: TrackingStats };
 };
 
 // GeoFence API functions
