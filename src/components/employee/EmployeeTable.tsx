@@ -226,10 +226,13 @@ export default function EmployeeTable() {
       }
       if (response.ok) {
         const depts = await response.json();
-        setDepartments(depts);
+        // Normalize: API may return [{_id, name}, ...] or { departments: [...] } or { data: [...] }
+        const normalized = Array.isArray(depts) ? depts : (depts?.departments || depts?.data || []);
+        setDepartments(normalized);
       }
     } catch (err) {
       console.error('Error fetching departments');
+      setDepartments([]);
     }
   };
 
