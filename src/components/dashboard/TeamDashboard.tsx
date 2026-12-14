@@ -317,7 +317,7 @@ export default function TeamDashboard() {
                 </div>
             </section>
 
-            <ViewTeamModal isOpen={showModal} onClose={() => setShowModal(false)} employee={selectedTeam ?? undefined} />
+            <ViewTeamModal isOpen={showModal} onClose={() => setShowModal(false)} team={selectedTeam} />
         </>
     );
 }

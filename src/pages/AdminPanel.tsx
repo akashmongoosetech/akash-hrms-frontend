@@ -1,13 +1,13 @@
 import React from 'react';
-import { Card, StatusBadge, Button } from '../../components/ui';
-import { useToast } from '../../components/ui/toast';
-import { Users, Shield, Folder, Settings, Calendar, XCircle, CheckCircle, Clock, Heart, Menu, Globe, Award } from 'lucide-react';
+import { Card, StatusBadge, Button } from '../components/ui';
+import { useToast } from '../components/ui/toast';
+import { Users, Shield, Folder, Settings, Calendar, XCircle, Clock, Heart, Globe, Award, BarChart2, ShieldCheck, Lock } from 'lucide-react';
 
 interface AdminStat {
   label: string;
   value: number | string;
   variant: 'primary' | 'secondary' | 'critical' | 'success' | 'info';
-  icon: React.ComponentType;
+  icon: React.ComponentType<{ className?: string }>;
 }
 
 const adminStats: AdminStat[] = [

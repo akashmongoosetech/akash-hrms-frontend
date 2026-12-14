@@ -2,14 +2,14 @@ import React from 'react';
 import { Users, CheckCircle, Calendar, PowerOff } from 'lucide-react';
 import EmployeeTable from '../../components/employee/EmployeeTable';
 import { Search } from 'lucide-react';
-import { Card, StatCard, StatusBadge, Button } from '../../components/ui';
+import { Card, StatusBadge, Button } from '../../components/ui';
 import { useState } from 'react';
 
 interface EmployeeStat {
   label: string;
   value: string | number;
   variant?: 'primary' | 'secondary' | 'critical' | 'success' | 'info';
-  icon: React.ComponentType;
+  icon: React.ComponentType<{ className?: string }>;
 }
 
 const employeeStats: EmployeeStat[] = [

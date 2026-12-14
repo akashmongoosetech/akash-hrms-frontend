@@ -1,7 +1,7 @@
 import React from 'react';
 import { Card, StatusBadge, Button } from '../../components/ui';
 import { useToast } from '../../components/ui/toast';
-import { Calendar, Star, Users, CheckCircle, XClock, Music } from 'lucide-react';
+import { Calendar, Star, Users, CheckCircle, Music, Plus } from 'lucide-react';
 
 interface Event {
   _id: string;

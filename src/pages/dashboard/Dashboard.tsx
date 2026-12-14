@@ -1,7 +1,7 @@
 import React from 'react';
-import { Card, StatCard, StatusBadge, Button } from '../../components/ui';
+import { Card, StatusBadge, Button } from '../../components/ui';
 import { useState, useEffect } from 'react';
-import { Menu, Settings, AlertCircle, Users, Clock, Shield, Sparkles } from 'lucide-react';
+import { Menu, Settings, AlertCircle, Users, Clock, Shield, Sparkles, Calendar, Bell, BellOff, User } from 'lucide-react';
 
 interface DashboardStat {
   id: string;
@@ -73,7 +73,7 @@ const Dashboard: React.FC = () => {
               className="relative p-2 rounded-md hover:bg-primary/5 transition-colors"
               aria-label="Notifications"
             >
-              <bellOff className="h-4 w-4" />
+              <BellOff className="h-4 w-4" />
               <span className="absolute -top-1 -right-1 bg-primary text-xs font-medium">3</span>
             </button>
           </div>
@@ -111,7 +111,7 @@ const Dashboard: React.FC = () => {
               {stat.trend && (
                 <div className="mt-2 flex items-center gap-1 text-xs">
                   <svg
-                    className={`h-3 w-3 text-${stat.trend === 'up' ? 'green-500' : stat.trend === 'down' ? 'red-500' : 'gray-500'}`}
+                    className={`h-3 w-3 ${stat.trend === 'up' ? 'text-green-500' : stat.trend === 'down' ? 'text-red-500' : 'text-gray-500'}`}
                     viewBox="0 0 24 24"
                     fill="currentColor"
                     aria-hidden="true"
@@ -151,7 +151,9 @@ const Dashboard: React.FC = () => {
           <h3 className="text-lg font-medium text-gray-900 mb-4">Recent Activity</h3>
           <div className="space-y-3 text-sm">
             <div className="flex items-center gap-3 py-2 border-b border-border opacity-20 last:border-0">
-              <Avatar className="h-6 w-6" />
+              <div className="h-6 w-6 rounded-full bg-gray-200 flex items-center justify-center flex-shrink-0">
+                <User className="h-3.5 w-3.5 text-gray-500" />
+              </div>
               <div className="flex-1">
                 <p className="font-medium text-gray-900">John Doe</p>
                 <p className="text-muted-foreground">Just now</p>
@@ -171,7 +173,9 @@ const Dashboard: React.FC = () => {
               <span className="ml-2 text-primary">John approved leave</span>
             </div>
             <div className="flex items-center gap-3 py-2 border-b border-border opacity-20 last:border-0">
-              <Avatar className="h-6 w-6" />
+              <div className="h-6 w-6 rounded-full bg-gray-200 flex items-center justify-center flex-shrink-0">
+                <User className="h-3.5 w-3.5 text-gray-500" />
+              </div>
               <div className="flex-1">
                 <p className="font-medium text-gray-900">Jane Smith</p>
                 <p className="text-muted-foreground">2:15 PM</p>

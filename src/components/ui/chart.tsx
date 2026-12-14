@@ -98,6 +98,10 @@ const ChartTooltipContent = React.forwardRef<
       indicator?: "line" | "dot" | "dashed";
       nameKey?: string;
       labelKey?: string;
+      // recharts v3 no longer declares these on TooltipProps, but still
+      // passes them to the custom content component at runtime.
+      payload?: any[];
+      label?: string | number;
     }
 >(
   (
@@ -229,8 +233,11 @@ const ChartLegend = RechartsPrimitive.Legend;
 
 const ChartLegendContent = React.forwardRef<
   HTMLDivElement,
-  React.ComponentProps<"div"> &
-    Pick<RechartsPrimitive.LegendProps, "payload" | "verticalAlign"> & {
+  React.ComponentProps<"div"> & {
+      // recharts v3 no longer exposes `payload` on LegendProps, but still
+      // passes it to custom legend content at runtime.
+      payload?: any[];
+      verticalAlign?: "top" | "middle" | "bottom";
       hideIcon?: boolean;
       nameKey?: string;
     }

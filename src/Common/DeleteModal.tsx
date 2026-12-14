@@ -10,15 +10,14 @@ interface DeleteModalProps {
   title: string;
   message: string;
   successMessage?: string;
+  loading?: boolean;
 }
 
-export default function DeleteModal({ isOpen, onClose, onConfirm, title, message, successMessage = "Deleted successfully!" }: DeleteModalProps) {
-  const [loading, setLoading] = useState(false);
+export default function DeleteModal({ isOpen, onClose, onConfirm, title, message, successMessage = "Deleted successfully!", loading = false }: DeleteModalProps) {
 
   if (!isOpen) return null;
 
   const handleConfirm = async () => {
-    setLoading(true);
     try {
       await onConfirm();
       toast.success(successMessage);
@@ -26,8 +25,6 @@ export default function DeleteModal({ isOpen, onClose, onConfirm, title, message
     } catch (error) {
       console.error('Delete operation failed:', error);
       toast.error('Failed to delete item');
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -49,7 +46,7 @@ export default function DeleteModal({ isOpen, onClose, onConfirm, title, message
           </Button>
           <Button
             onClick={handleConfirm}
-            variant="delete"
+            variant="destructive"
             loading={loading}
             disabled={loading}
           >

@@ -11,6 +11,8 @@ import liveTrackingService from "../../services/liveTrackingService";
 import TrackingIndicator from "../tracking/TrackingIndicator";
 import { getMyTrackingStatus } from "../../utils/locationApi";
 import { getTodayAttendance } from "../../utils/attendanceApi";
+import { getLocationConsent } from "../../utils/locationApi";
+import LocationConsentModal from "./LocationConsentModal";
 import {
   setSessionExpiredHandler,
   resetSessionExpiredGuard,
@@ -57,6 +59,10 @@ export default function Layout() {
     performance: true,
   });
 
+  // Location consent state
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [showConsentModal, setShowConsentModal] = useState(false);
+
   // Load preferences from localStorage on mount
   useEffect(() => {
     const savedPreferences = localStorage.getItem('dashboardPreferences');
@@ -79,6 +85,34 @@ export default function Layout() {
     }
   }, []);
 
+  // Check location consent on mount
+  useEffect(() => {
+    const checkConsent = async () => {
+      const token = localStorage.getItem('token');
+      if (!token) return;
+      
+      try {
+        const response = await getLocationConsent();
+        const consent = response.data?.consent || { given: false };
+        if (!consent.given) {
+          setShowConsentModal(true);
+        }
+      } catch (error) {
+        console.error('Failed to check location consent:', error);
+      } finally {
+        setConsentChecked(true);
+      }
+    };
+
+    checkConsent();
+  }, []);
+
+  const handleConsentGiven = async () => {
+    // Consent was given, start tracking
+    setShowConsentModal(false);
+    setConsentChecked(true);
+  };
+
   // Open the authenticated socket connection once the layout (i.e. a logged-in
   // session) is mounted. Without this, real-time events never arrive after a
   // page refresh because the connection is no longer opened automatically.
@@ -100,6 +134,9 @@ export default function Layout() {
     const token = localStorage.getItem('token');
     if (!token) return;
 
+    // Wait for consent check to complete
+    if (!consentChecked) return;
+
     let cancelled = false;
 
     const bootstrap = async () => {
@@ -120,14 +157,17 @@ export default function Layout() {
 
       // 2. Make sure login tracking is running (idempotent — the server
       //    returns the existing session when one is already open).
-      if (!serverStatus?.data?.login?.active) {
+      // Only start if consent has been given
+      const response = await getLocationConsent();
+      const consent = response.data?.consent || { given: false };
+      if (consent.given && !serverStatus?.data?.login?.active) {
         await liveTrackingService.start('login', 'app-open');
       }
       if (cancelled) return;
 
       // 3. Restore attendance tracking when the employee is still punched in.
       const alreadyAttendance = !!serverStatus?.data?.attendance?.active;
-      if (!alreadyAttendance) {
+      if (!alreadyAttendance && consent.given) {
         try {
           const today = await getTodayAttendance();
           if (!cancelled && today?.status === 'punched-in') {
@@ -148,7 +188,7 @@ export default function Layout() {
       // torn down — matching the server's punch-out semantics.
       void liveTrackingService.stopAll('logout');
     };
-  }, []);
+  }, [consentChecked]);
 
   // Report the current application section to the server so chat notifications
   // can be suppressed only while the recipient is actively viewing the exact
@@ -221,6 +261,7 @@ export default function Layout() {
       socket.emit('user:presence:offline');
       disconnectSocket();
       localStorage.removeItem('token');
+      localStorage.removeItem('refreshToken');
       localStorage.removeItem('role');
       localStorage.removeItem('userId');
       localStorage.removeItem('userName');
@@ -242,6 +283,7 @@ export default function Layout() {
       socket.emit('user:presence:offline');
       disconnectSocket();
       localStorage.removeItem('token');
+      localStorage.removeItem('refreshToken');
       localStorage.removeItem('role');
       localStorage.removeItem('userId');
       localStorage.removeItem('userName');
@@ -283,6 +325,13 @@ export default function Layout() {
           <Toaster />
         </SidebarProvider>
       </CallProvider>
+
+      {/* Location Consent Modal */}
+      <LocationConsentModal
+        isOpen={showConsentModal}
+        onClose={() => setShowConsentModal(false)}
+        onConsentGiven={handleConsentGiven}
+      />
     </LayoutContext.Provider>
   );
 }

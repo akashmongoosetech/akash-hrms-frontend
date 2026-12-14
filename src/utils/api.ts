@@ -1,4 +1,4 @@
-import axios, { AxiosError } from 'axios';
+import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 
 const API = axios.create({
   baseURL: (import.meta as any).env.VITE_API_URL || 'http://localhost:5000',
@@ -11,7 +11,7 @@ API.interceptors.request.use((config) => {
 });
 
 // ---------------------------------------------------------------------------
-// Global session-expiry handling
+// Global session-expiry handling with automatic token refresh
 // ---------------------------------------------------------------------------
 // `ProtectedRoute` only checks that a token EXISTS, never whether it is still
 // valid. So an expired token keeps rendering a fully "logged in" UI while
@@ -42,12 +42,29 @@ const CREDENTIAL_ENDPOINTS = [
   '/auth/signup',
   '/auth/forgot-password',
   '/auth/reset-password',
+  '/auth/refresh-token',
 ];
 
 type SessionExpiredHandler = () => void | Promise<void>;
 
 let sessionExpiredHandler: SessionExpiredHandler | null = null;
 let sessionExpiredFired = false;
+let isRefreshing = false;
+let failedQueue: Array<{
+  resolve: (token: string) => void;
+  reject: (error: Error) => void;
+}> = [];
+
+const processQueue = (error: Error | null, token: string | null = null) => {
+  failedQueue.forEach((prom) => {
+    if (error) {
+      prom.reject(error);
+    } else {
+      prom.resolve(token!);
+    }
+  });
+  failedQueue = [];
+};
 
 /** Layout registers the teardown (stop tracking -> clear -> navigate). */
 export const setSessionExpiredHandler = (handler: SessionExpiredHandler | null) => {
@@ -61,9 +78,31 @@ export const resetSessionExpiredGuard = () => {
 
 const clearStoredSession = () => {
   localStorage.removeItem('token');
+  localStorage.removeItem('refreshToken');
   localStorage.removeItem('role');
   localStorage.removeItem('userId');
   localStorage.removeItem('userName');
+};
+
+const refreshAccessToken = async (): Promise<string> => {
+  const refreshToken = localStorage.getItem('refreshToken');
+  if (!refreshToken) throw new Error('No refresh token available');
+
+  try {
+    const response = await axios.post(
+      `${(import.meta as any).env.VITE_API_URL || 'http://localhost:5000'}/api/auth/refresh-token`,
+      { refreshToken },
+      { headers: { 'Content-Type': 'application/json' } }
+    );
+
+    const { token, refreshToken: newRefreshToken } = response.data;
+    localStorage.setItem('token', token);
+    localStorage.setItem('refreshToken', newRefreshToken);
+    return token;
+  } catch (err) {
+    clearStoredSession();
+    throw err;
+  }
 };
 
 API.interceptors.response.use(
@@ -73,24 +112,77 @@ API.interceptors.response.use(
     const url = error.config?.url || '';
     const isCredentialFlow = CREDENTIAL_ENDPOINTS.some((path) => url.includes(path));
 
-    if (status === 401 && !isCredentialFlow && !sessionExpiredFired) {
-      // Arm the guard FIRST so the other in-flight 401s fall straight through.
-      sessionExpiredFired = true;
-      try {
-        if (sessionExpiredHandler) {
-          await sessionExpiredHandler();
-        } else {
-          // Defensive fallback: nothing registered (e.g. an authenticated
-          // request fired before Layout mounted). Never leave a zombie tab.
-          clearStoredSession();
-          sessionStorage.setItem(SESSION_EXPIRED_FLAG, '1');
-          window.location.assign('/login');
+    // Handle 401 errors with automatic token refresh
+    if (status === 401 && !isCredentialFlow) {
+      const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
+
+      // If this is a retry after refresh, don't try again
+      if (originalRequest._retry) {
+        if (!sessionExpiredFired) {
+          sessionExpiredFired = true;
+          try {
+            if (sessionExpiredHandler) {
+              await sessionExpiredHandler();
+            } else {
+              clearStoredSession();
+              sessionStorage.setItem(SESSION_EXPIRED_FLAG, '1');
+              window.location.assign('/login');
+            }
+          } catch (err) {
+            console.error('Session-expiry handling failed:', err);
+            clearStoredSession();
+            window.location.assign('/login');
+          }
         }
+        return Promise.reject(error);
+      }
+
+      // If already refreshing, queue this request
+      if (isRefreshing) {
+        return new Promise((resolve, reject) => {
+          failedQueue.push({ resolve, reject });
+        })
+          .then((token) => {
+            if (originalRequest.headers) {
+              originalRequest.headers.Authorization = `Bearer ${token}`;
+            }
+            return API(originalRequest);
+          })
+          .catch((err) => Promise.reject(err));
+      }
+
+      // Start refreshing
+      originalRequest._retry = true;
+      isRefreshing = true;
+
+      try {
+        const newToken = await refreshAccessToken();
+        processQueue(null, newToken);
+        if (originalRequest.headers) {
+          originalRequest.headers.Authorization = `Bearer ${newToken}`;
+        }
+        return API(originalRequest);
       } catch (err) {
-        // A failing teardown must still not leave the tab hammering.
-        console.error('Session-expiry handling failed:', err);
-        clearStoredSession();
-        window.location.assign('/login');
+        processQueue(err as Error, null);
+        if (!sessionExpiredFired) {
+          sessionExpiredFired = true;
+          try {
+            if (sessionExpiredHandler) {
+              await sessionExpiredHandler();
+            } else {
+              clearStoredSession();
+              sessionStorage.setItem(SESSION_EXPIRED_FLAG, '1');
+              window.location.assign('/login');
+            }
+          } catch (handlerErr) {
+            console.error('Session-expiry handling failed:', handlerErr);
+            clearStoredSession();
+            window.location.assign('/login');
+          }
+        }
+        return Promise.reject(err);
+      } finally {
+        isRefreshing = false;
       }
     }
 

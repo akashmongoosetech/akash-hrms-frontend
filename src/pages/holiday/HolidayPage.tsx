@@ -1,7 +1,7 @@
 import React from 'react';
 import { Card, StatusBadge, Button } from '../../components/ui';
 import { useToast } from '../../components/ui/toast';
-import { Calendar, Sun, Moon, Users, CheckCircle, XCircle } from 'lucide-react';
+import { Calendar, Sun, Moon, Users, CheckCircle, XCircle, Plus } from 'lucide-react';
 
 interface Holiday {
   _id: string;
@@ -14,7 +14,7 @@ interface HolidayStats {
   label: string;
   value: number | string;
   variant: 'primary' | 'secondary' | 'critical' | 'success' | 'info';
-  icon: React.ComponentType;
+  icon: React.ComponentType<{ className?: string }>;
 }
 
 const holidayStats: HolidayStats[] = [

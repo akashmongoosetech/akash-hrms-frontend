@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { useToast } from '../../ui/toast';
+import { AlertCircle, X } from 'lucide-react';
 
 interface ConfirmationModalProps {
   isOpen: boolean;
@@ -37,9 +38,9 @@ export const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-      <div className="bg-white/90 backdrop-blur-md rounded-2xl shadow-2xl w-full max-w-md transform scale-95 opacity-0 transition-all duration-300">
+      <div className="bg-white/90 backdrop-blur-md rounded-2xl shadow-2xl w-full max-w-md transition-all duration-300">
         {/* Modal Header */}
-        <div className="p-5 border-b border-border opacity-50">
+        <div className="p-5 border-b border-border">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <AlertCircle className="h-5 w-5 text-destructive" />
@@ -50,7 +51,7 @@ export const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
               className="p-2 rounded-md hover:bg-gray-100 transition-colors"
               aria-label="Close modal"
             >
-              ✕
+              <X className="h-4 w-4" />
             </button>
           </div>
         </div>

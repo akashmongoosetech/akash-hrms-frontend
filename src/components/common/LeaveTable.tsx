@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Edit, Trash2, Plus, Eye } from 'lucide-react';
 import DeleteModal from '../../Common/DeleteModal';
-import { formatDate } from '../../Common/Commonfunction';
+import { formatDate, sortEmployeesAlphabetically } from '../../Common/Commonfunction';
 import RequestLeaveModal from './modals/RequestLeaveModal/RequestLeaveModal';
 import UpdateStatusModal from './modals/UpdateStatusModal/UpdateStatusModal';
 import ViewLeaveModal from './modals/ViewLeaveModal/ViewLeaveModal';

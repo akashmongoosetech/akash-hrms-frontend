@@ -1,7 +1,9 @@
 import * as React from 'react';
 import { useToast } from '../../ui/toast';
 import { useNavigate } from 'react-router-dom';
-import { Button, FormInput, FormTextarea, FormField } from '../../ui';
+import { X } from 'lucide-react';
+import { Button } from '../../ui';
+import { FormField, FormInput, FormTextarea } from '../../ui/dialog';
 
 interface FormModalProps {
   isOpen: boolean;
@@ -64,9 +66,9 @@ export const FormModal: React.FC<FormModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-      <div className="bg-white/90 backdrop-blur-md rounded-2xl shadow-2xl w-full max-w-lg transform scale-95 opacity-0 transition-all duration-300">
+      <div className="bg-white/90 backdrop-blur-md rounded-2xl shadow-2xl w-full max-w-lg transition-all duration-300">
         {/* Modal Header */}
-        <div className="p-5 border-b border-border opacity-50">
+        <div className="p-5 border-b border-border">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <Button
@@ -75,7 +77,7 @@ export const FormModal: React.FC<FormModalProps> = ({
                 onClick={handleClose}
                 className="p-1.5 rounded-md hover:bg-gray-100 transition-colors"
               >
-                ✕
+                <X className="h-4 w-4" />
               </Button>
               <h2 className="text-xl font-medium text-gray-900">{title}</h2>
             </div>
@@ -163,14 +165,16 @@ export const FormModal: React.FC<FormModalProps> = ({
           {/* Modal Footer */}
           <div className="mt-6 p-4 border-t border-border flex justify-end gap-2">
             <button
+              type="button"
               onClick={handleClose}
               className="px-4 py-2 rounded-md text-sm font-medium text-gray-500 hover:text-gray-900 transition-colors"
             >
               {cancelText}
             </button>
             <button
-              type="submit"
+              type="button"
               disabled={loading}
+              onClick={handleSubmit}
               className="px-4 py-2 rounded-md text-sm font-medium text-white bg-primary hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {loading ? 'Saving...' : submitText}

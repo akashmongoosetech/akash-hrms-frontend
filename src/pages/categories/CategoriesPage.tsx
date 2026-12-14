@@ -1,7 +1,7 @@
 import React from 'react';
 import { Card, StatusBadge, Button } from '../../components/ui';
 import { useToast } from '../../components/ui/toast';
-import { Folder, TrendingUp, Users, Calendar, Search, Shield, FileText } from 'lucide-react';
+import { Folder, TrendingUp, Users, Calendar, Search, Shield, FileText, CheckCircle, XCircle, Plus } from 'lucide-react';
 
 interface Category {
   _id: string;
@@ -17,7 +17,7 @@ interface CategoryStats {
   label: string;
   value: number;
   variant: 'primary' | 'secondary' | 'critical' | 'success' | 'info';
-  icon: React.ComponentType;
+  icon: React.ComponentType<{ className?: string }>;
 }
 
 const categoryStats: CategoryStats[] = [

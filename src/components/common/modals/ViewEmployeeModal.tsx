@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { useToast } from '../../ui/toast';
-import { Users, MapPin, Calendar, Building, Shield, CheckCircle, XClock } from 'lucide-react';
+import { Users, MapPin, Calendar, Building, Shield, CheckCircle, Phone, X } from 'lucide-react';
+import { StatusBadge } from '../../ui';
 
 interface Employee {
   _id: string;
@@ -11,6 +12,7 @@ interface Employee {
   department: string;
   status: 'online' | 'offline' | 'away';
   joinDate: string;
+  employeeCode?: string;
   phone?: string;
   address?: string;
   hireDate?: string;
@@ -34,9 +36,9 @@ export const ViewEmployeeModal: React.FC<ViewEmployeeModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-      <div className="bg-white/90 backdrop-blur-md rounded-2xl shadow-2xl w-full max-w-lg transform scale-95 opacity-0 transition-all duration-300">
+      <div className="bg-white/90 backdrop-blur-md rounded-2xl shadow-2xl w-full max-w-lg transition-all duration-300">
         {/* Modal Header */}
-        <div className="p-5 border-b border-border opacity-50">
+        <div className="p-5 border-b border-border">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <Users className="h-5 w-5 text-primary" />
@@ -47,7 +49,7 @@ export const ViewEmployeeModal: React.FC<ViewEmployeeModalProps> = ({
               className="p-2 rounded-md hover:bg-gray-100 transition-colors"
               aria-label="Close modal"
             >
-              ✕
+              <X className="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -96,7 +98,7 @@ export const ViewEmployeeModal: React.FC<ViewEmployeeModalProps> = ({
               {employee.address && (
                 <div className="flex items-start gap-3">
                   <div className="w-8 h-8 rounded-md bg-gray-100 flex items-center justify-center flex-shrink-0">
-                    <MapMarker className="h-4 w-4 text-gray-400" />
+                    <MapPin className="h-4 w-4 text-gray-400" />
                   </div>
                   <div>
                     <p className="font-medium text-gray-900">Address</p>
@@ -147,7 +149,7 @@ export const ViewEmployeeModal: React.FC<ViewEmployeeModalProps> = ({
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <p className="text-xs text-gray-500">Employee ID</p>
-                <p className="font-medium text-gray-400">EMP-00123</p>
+                <p className="font-medium text-gray-400">{employee.employeeCode || '—'}</p>
               </div>
               <div>
                 <p className="text-xs text-gray-500">User Type</p>
@@ -179,7 +181,7 @@ export const ModalHeader = ({ title }: { title: string }) => {
         <h2 className="text-xl font-medium text-gray-900">{title}</h2>
       </div>
       <button className="p-2 rounded-md hover:bg-gray-100 transition-colors" aria-label="Close">
-        ✕
+        <X className="h-4 w-4" />
       </button>
     </div>
   );

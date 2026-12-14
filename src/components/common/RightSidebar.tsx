@@ -9,6 +9,7 @@ import {
   Activity,
   CalendarDays,
   CalendarCheck,
+  CalendarX2,
   Image,
   Link,
   Ticket,
@@ -136,6 +137,13 @@ export default function RightSidebar() {
           roles: ["Admin", "SuperAdmin"],
         },
         {
+          id: "shifts",
+          name: "Shifts",
+          icon: <Clock className="h-5 w-5" />,
+          path: "/shifts",
+          roles: ["Admin", "SuperAdmin", "HR"],
+        },
+        {
           id: "team",
           name: "Team",
           icon: <Group className="h-5 w-5" />,
@@ -207,6 +215,12 @@ export default function RightSidebar() {
           name: "Attendance",
           icon: <Clock className="h-5 w-5" />,
           path: "/attendance",
+        },
+        {
+          id: "attendance-regularization",
+          name: "Regularization",
+          icon: <CalendarX2 className="h-5 w-5" />,
+          path: "/attendance-regularization",
         },
         {
           id: "leave",

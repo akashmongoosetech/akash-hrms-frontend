@@ -328,7 +328,7 @@ export default function TeamTable() {
       />
 
       <ViewTeamModal
-        showModal={showViewModal}
+        isOpen={showViewModal}
         onClose={() => setShowViewModal(false)}
         team={viewTeam}
       />

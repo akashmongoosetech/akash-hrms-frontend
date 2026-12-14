@@ -1,7 +1,7 @@
 import React from 'react';
 import { Card, StatusBadge, Button } from '../../components/ui';
 import { useToast } from '../../components/ui/toast';
-import { BarChart2, Layout, Users, Calendar, Clipboard, Shield, TrendingUp, Settings, Medal } from 'lucide-react';
+import { BarChart2, Layout, Users, Calendar, Clipboard, Shield, TrendingUp, Settings, Medal, Download, CheckCircle, Clock } from 'lucide-react';
 
 interface ReportFilter {
   type: 'date' | 'department' | 'employee';
@@ -99,7 +99,7 @@ const ReportsPage: React.FC = () => {
             <BarChart2 className="mr-2 h-4 w-4" /> Generate
           </Button>
           <Button variant="secondary" size="sm">
-            <Export className="mr-2 h-4 w-4" /> Export
+            <Download className="mr-2 h-4 w-4" /> Export
           </Button>
         </div>
       </div>

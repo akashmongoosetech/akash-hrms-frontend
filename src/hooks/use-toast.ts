@@ -1,6 +1,16 @@
 import * as React from "react";
+import hotToast from "react-hot-toast";
 
-import type { ToastActionElement, ToastProps } from "@/components/ui/toast";
+// These types lived in the original shadcn `toast.tsx` (radix primitives);
+// the app now renders toasts with react-hot-toast, so they are declared here
+// to keep the public API of this hook unchanged.
+export type ToastProps = React.HTMLAttributes<HTMLLIElement> & {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  variant?: "default" | "destructive" | "success" | "warning" | "primary" | "info";
+  duration?: number;
+};
+export type ToastActionElement = React.ReactNode;
 
 const TOAST_LIMIT = 1;
 const TOAST_REMOVE_DELAY = 5000;
@@ -136,7 +146,7 @@ function dispatch(action: Action) {
 
 type Toast = Omit<ToasterToast, "id">;
 
-function toast({ ...props }: Toast) {
+function toast({ title, description, variant, duration, ...props }: Toast) {
   const id = genId();
 
   const update = (props: ToasterToast) =>
@@ -150,6 +160,9 @@ function toast({ ...props }: Toast) {
     type: "ADD_TOAST",
     toast: {
       ...props,
+      title,
+      description,
+      variant,
       id,
       open: true,
       onOpenChange: (open) => {
@@ -157,6 +170,47 @@ function toast({ ...props }: Toast) {
       },
     },
   });
+
+  // Render through react-hot-toast (the single toast host, mounted in
+  // `components/common/Toaster.tsx`). The reducer state above is kept in
+  // sync for consumers of `useToast().toasts`.
+  hotToast(
+    React.createElement(
+      "span",
+      null,
+      title ?? "",
+      description
+        ? React.createElement(
+            "span",
+            { style: { display: "block", marginTop: 2, fontSize: "0.85em", opacity: 0.85 } },
+            description,
+          )
+        : null,
+    ),
+    {
+      duration,
+      style: {
+        border: "1px solid var(--border)",
+        background: "var(--card)",
+        color: "var(--foreground)",
+        ...(variant === "success" && {
+          borderColor: "var(--primary)",
+          background: "var(--primary)",
+          color: "var(--primary-foreground)",
+        }),
+        ...(variant === "destructive" && {
+          borderColor: "var(--destructive)",
+          background: "var(--destructive)",
+          color: "var(--destructive-foreground)",
+        }),
+        ...(variant === "warning" && {
+          borderColor: "var(--accent)",
+          background: "var(--accent)",
+          color: "var(--accent-foreground)",
+        }),
+      },
+    },
+  );
 
   return {
     id: id,

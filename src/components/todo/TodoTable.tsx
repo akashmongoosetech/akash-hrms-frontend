@@ -137,7 +137,7 @@ export default function TodoTable({
       ),
     },
     ...(role !== 'Employee'
-      ? [
+      ? ([
           {
             key: 'employee',
             header: 'Employee',
@@ -152,7 +152,7 @@ export default function TodoTable({
               </div>
             ),
           },
-        ]
+        ] satisfies DataTableColumn<Todo>[])
       : []),
     {
       key: 'dueDate',
@@ -196,7 +196,7 @@ export default function TodoTable({
       ),
     },
     ...(role !== 'Employee'
-      ? [
+      ? ([
           {
             key: 'actions',
             header: 'Actions',
@@ -221,7 +221,7 @@ export default function TodoTable({
               </div>
             ),
           },
-        ]
+        ] satisfies DataTableColumn<Todo>[])
       : []),
   ];
 

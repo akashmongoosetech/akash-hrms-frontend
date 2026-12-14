@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { toast } from 'react-hot-toast';
+import { X } from 'lucide-react';
 
 export interface ToastOptions {
   title: string;
@@ -107,24 +108,24 @@ export const ConfirmationDialog = ({
 
   return (
     <div>
-      <div className="fixed inset-0 bg-black/50 backdrop-blur-zsm flex items-center justify-center z-50">
-        <div className="bg-white/90 backdrop-blur-md rounded-2xl shadow-2xl w-full max-w-md p-6 transform scale-95 opacity-0 transition-all duration-300">
-          <DialogHeader className="flex items-center justify-between pb-3 border-b border-border opacity-50">
-            <DialogTitle className="text-lg font-medium text-foreground">{title}</DialogTitle>
+      <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50">
+        <div className="bg-white/90 backdrop-blur-md rounded-2xl shadow-2xl w-full max-w-md p-6 transition-all duration-300">
+          <div className="flex items-center justify-between pb-3 border-b border-border">
+            <h2 className="text-lg font-medium text-foreground">{title}</h2>
             <button
               onClick={onClose}
               className="p-2 rounded-md hover:bg-muted/20 transition-colors"
               aria-label="Close dialog"
             >
-              ✕
+              <X className="h-4 w-4" />
             </button>
-          </DialogHeader>
+          </div>
 
           <p className="mt-4 text-sm text-muted-foreground leading-relaxed">
             {description}
           </p>
 
-          <DialogFooter className="mt-6 flex justify-end gap-2">
+          <div className="mt-6 flex justify-end gap-2">
             <button
               onClick={onClose}
               className="px-4 py-2 rounded-md text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
@@ -137,7 +138,7 @@ export const ConfirmationDialog = ({
             >
               {confirmText}
             </button>
-          </DialogFooter>
+          </div>
         </div>
       </div>
     </div>

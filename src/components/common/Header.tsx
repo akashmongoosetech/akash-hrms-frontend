@@ -601,6 +601,7 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
       // Close the authenticated socket before clearing the token.
       disconnectSocket();
       localStorage.removeItem("token");
+      localStorage.removeItem("refreshToken");
       localStorage.removeItem("role");
       localStorage.removeItem("userId");
       localStorage.removeItem("userName");

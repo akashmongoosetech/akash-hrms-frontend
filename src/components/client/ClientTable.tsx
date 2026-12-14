@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Edit, Trash2, Plus, Search, MoreHorizontal, Eye } from 'lucide-react';
+import { Edit, Trash2, Plus, Search, MoreHorizontal, Eye, X } from 'lucide-react';
 import DeleteModal from '../../Common/DeleteModal';
 import { Button } from '../ui/button';
 import { UniversalSkeleton, BaseSkeleton } from '../ui/skeleton';
@@ -388,9 +388,9 @@ export default function ClientTable() {
         <h3 className="text-base font-semibold text-gray-900">Client Details</h3>
         <button
           onClick={() => setViewClient(null)}
-          className="text-gray-400 hover:text-gray-600 text-lg leading-none"
+          className="text-gray-400 hover:text-gray-600"
         >
-          ✕
+          <X className="h-5 w-5" />
         </button>
       </div>
 

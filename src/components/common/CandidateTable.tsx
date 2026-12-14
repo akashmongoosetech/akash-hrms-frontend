@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { X } from 'lucide-react';
 import { formatDate } from '../../Common/Commonfunction';
 import { useToast } from '@/components/ui/toast';
 import DataTable from '@/components/common/DataTable';
@@ -26,11 +27,14 @@ interface Candidate {
 
 interface SyncSummary {
   status: string;
-  totalFetched: number;
-  new: number;
-  updated: number;
-  unchanged: number;
-  deleted: number;
+  summary: {
+    totalFetched: number;
+    new: number;
+    updated: number;
+    unchanged: number;
+    deleted?: number;
+  };
+  error?: string;
   newCareers: Array<{ title: string }>;
   updatedCareers: Array<{ title: string }>;
 }
@@ -342,7 +346,7 @@ export default function CandidateTable() {
           <div className="bg-white rounded-lg p-6 w-full max-w-2xl max-h-[80vh] overflow-y-auto">
             <div className="flex items-start justify-between mb-4">
               <h3 className="text-lg font-semibold">Candidate Details</h3>
-              <button onClick={() => setSelectedCandidate(null)} className="text-gray-500 hover:text-gray-700">✕</button>
+              <button onClick={() => setSelectedCandidate(null)} className="text-gray-500 hover:text-gray-700" aria-label="Close"><X className="h-4 w-4" /></button>
             </div>
 
             <div className="space-y-4">

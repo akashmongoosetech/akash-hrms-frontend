@@ -16,7 +16,7 @@ interface TeamStats {
   label: string;
   value: number | string;
   variant: 'primary' | 'secondary' | 'critical' | 'success' | 'info';
-  icon: React.ComponentType;
+  icon: React.ComponentType<{ className?: string }>;
 }
 
 const teamStats: TeamStats[] = [

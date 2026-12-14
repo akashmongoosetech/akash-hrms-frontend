@@ -82,15 +82,16 @@ export default function LoginPage() {
     }
 
     setLoading(true);
-    try {
-      const res = await API.post('/auth/login', { email: email.trim(), password });
-      localStorage.setItem('token', res.data.token);
-      localStorage.setItem('role', res.data.role);
-      localStorage.setItem('userId', res.data.userId);
-      localStorage.setItem(
-        'userName',
-        `${res.data.firstName} ${res.data.lastName}`
-      );
+      try {
+        const res = await API.post('/auth/login', { email: email.trim(), password });
+        localStorage.setItem('token', res.data.token);
+        localStorage.setItem('refreshToken', res.data.refreshToken);
+        localStorage.setItem('role', res.data.role);
+        localStorage.setItem('userId', res.data.userId);
+        localStorage.setItem(
+          'userName',
+          `${res.data.firstName} ${res.data.lastName}`
+        );
 
       if (remember) {
         localStorage.setItem(REMEMBERED_EMAIL_KEY, email.trim());

@@ -1,4 +1,5 @@
 import React from 'react';
+import { X } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { formatDate } from '../../../Common/Commonfunction';
 
@@ -68,9 +69,9 @@ export default function ExpenseViewModal({
           <h3 className="text-xl font-semibold text-gray-900">Expense Details</h3>
           <button
             onClick={onClose}
-            className="text-gray-400 hover:text-gray-600 text-2xl leading-none"
+            className="text-gray-400 hover:text-gray-600"
           >
-            ✕
+            <X className="h-5 w-5" />
           </button>
         </div>
 

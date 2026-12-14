@@ -134,14 +134,14 @@ const EmployeeQuizList: React.FC = () => {
                   <div className="flex items-center justify-between">
                     <div className="flex space-x-2">
                       <Badge variant={quiz.question_id.difficulty === 'Easy' ? 'secondary' :
-                                    quiz.question_id.difficulty === 'Medium' ? 'default' : 'destructive'}>
+                                    quiz.question_id.difficulty === 'Medium' ? 'primary' : 'critical'}>
                         {quiz.question_id.difficulty}
                       </Badge>
                       {quiz.question_id.category && (
-                        <Badge variant="outline">{quiz.question_id.category}</Badge>
+                        <Badge variant="info">{quiz.question_id.category}</Badge>
                       )}
                       {quiz.due_date && (
-                        <Badge variant="outline" className="text-red-600">
+                        <Badge variant="critical" className="text-red-600">
                           Due: {formatDate(quiz.due_date)}
                         </Badge>
                       )}
@@ -174,14 +174,14 @@ const EmployeeQuizList: React.FC = () => {
                   <div className="flex items-center justify-between">
                     <div className="flex space-x-2">
                       <Badge variant={quiz.question_id.difficulty === 'Easy' ? 'secondary' :
-                                    quiz.question_id.difficulty === 'Medium' ? 'default' : 'destructive'}>
+                                    quiz.question_id.difficulty === 'Medium' ? 'primary' : 'critical'}>
                         {quiz.question_id.difficulty}
                       </Badge>
                       {quiz.question_id.category && (
-                        <Badge variant="outline">{quiz.question_id.category}</Badge>
+                        <Badge variant="info">{quiz.question_id.category}</Badge>
                       )}
                     </div>
-                    <Badge variant="outline" className="bg-green-100 text-green-800">
+                    <Badge variant="success" className="bg-green-100 text-green-800">
                       Completed
                     </Badge>
                   </div>

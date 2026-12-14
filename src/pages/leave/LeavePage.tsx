@@ -7,7 +7,7 @@ interface LeaveStats {
   label: string;
   value: number | string;
   variant: 'primary' | 'secondary' | 'critical' | 'success' | 'info';
-  icon: React.ComponentType;
+  icon: React.ComponentType<{ className?: string }>;
 }
 
 const leaveStats: LeaveStats[] = [
@@ -112,7 +112,7 @@ const LeavePage: React.FC = () => {
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
-                <tr className="border-b border-border opacity-50">
+                <tr className="border-b border-border">
                   <th className="text-left text-sm font-medium text-muted-foreground px-6 py-3">Employee</th>
                   <th className="text-left text-sm font-medium text-muted-foreground px-6 py-3">Leave Type</th>
                   <th className="text-left text-sm font-medium text-muted-foreground px-6 py-3">From Date</th>

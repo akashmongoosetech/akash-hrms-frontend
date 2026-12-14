@@ -1,7 +1,7 @@
 import React from 'react';
 import { Card, StatusBadge, Button } from '../../components/ui';
 import { useToast } from '../../components/ui/toast';
-import { Messages, Users, Settings, Search, Mic, Video, Phone, Heart, Info } from 'lucide-react';
+import { MessagesSquare, Users, Settings, Search, Mic, Video, Phone, Heart, Info, Plus, Send, User } from 'lucide-react';
 
 interface ChatChannel {
   _id: string;
@@ -52,7 +52,7 @@ const ChatPage: React.FC = () => {
       <header className="border-b border-border bg-white shadow-sm">
         <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Messages className="h-5 w-5 text-primary" />
+            <MessagesSquare className="h-5 w-5 text-primary" />
             <span className="text-xl font-semibold text-gray-900">HRMS Chat</span>
           </div>
           <div className="flex items-center gap-2">
@@ -100,7 +100,7 @@ const ChatPage: React.FC = () => {
                   aria-label={`Open ${channel.name} channel`}
                 >
                   <div className="w-8 h-8 rounded-md flex items-center justify-center" style={{ backgroundColor: channel.status === 'online' ? 'var(--primary)' : 'var(--muted)', color: 'white' }}>
-                    <Messages className="h-4 w-4" />
+                    <MessagesSquare className="h-4 w-4" />
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="font-medium text-gray-900">{channel.name}</p>
@@ -130,7 +130,7 @@ const ChatPage: React.FC = () => {
           <div className="bg-white rounded-t-2xl shadow-soft p-6 border-b border-border">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-md flex items-center justify-center" style={{ backgroundColor: 'var(--primary)', color: 'white' }}>
-                <Messages className="h-5 w-5" />
+                <MessagesSquare className="h-5 w-5" />
               </div>
               <div>
                 <h2 className="text-lg font-medium text-gray-900">HR Team</h2>
@@ -147,7 +147,9 @@ const ChatPage: React.FC = () => {
           <div className="flex-1 h-96 overflow-y-auto space-y-4 p-4">
             {[1, 2, 3, 4, 5, 6].map((num) => (
               <div key={num} className="flex items-start gap-3">
-                <Avatar className="h-8 w-8 rounded-full flex-shrink-0" />
+                <div className="h-8 w-8 rounded-full bg-gray-200 flex items-center justify-center flex-shrink-0">
+                  <User className="h-4 w-4 text-gray-500" />
+                </div>
                 <div className="bg-white rounded-xl shadow-soft p-3 max-w-xs flex-1">
                   <p className="text-sm text-gray-900">{`Message ${num}`}</p>
                   <p className="text-xs text-gray-500">Just now</p>

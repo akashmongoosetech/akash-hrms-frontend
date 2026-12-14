@@ -30,6 +30,7 @@ import TicketAddPage from './pages/ticket/TicketAddPage';
 import TicketEditPage from './pages/ticket/TicketEditPage';
 import TicketViewPage from './pages/ticket/TicketViewPage';
 import AttendancePage from './pages/common/AttendancePage';
+import AttendanceRegularizationPage from './pages/attendance/AttendanceRegularizationPage';
 import LeavePage from './pages/common/LeavePage';
 import PayrollPage from './pages/common/PayrollPage';
 import RecruitmentPage from './pages/common/RecruitmentPage';
@@ -51,6 +52,7 @@ import PerformancePage from './pages/performance/PerformancePage';
 import AdminTracking from './pages/tracking/AdminTracking';
 import TrackingPage from './pages/tracking/TrackingPage';
 import OnboardingPage from './pages/onboarding/OnboardingPage';
+import ShiftsPage from './pages/shifts/ShiftsPage';
 import QuizAdminPage from './pages/quiz/QuizAdminPage';
 import EmployeeQuizPage from './pages/quiz/EmployeeQuizPage';
 import QuizAddEdit from './components/AdminPanel/elements/QuizAddEdit';
@@ -204,6 +206,11 @@ function AppRoutes() {
               <AttendancePage/>
             </ProtectedRoute>
           } />
+          <Route path="/attendance-regularization" element={
+            <ProtectedRoute requiredRole="Employee">
+              <AttendanceRegularizationPage/>
+            </ProtectedRoute>
+          } />
           <Route path="/leave" element={<LeavePage/>} />
           <Route path="/payroll" element={
             <ProtectedRoute requiredRole="Admin">
@@ -274,6 +281,11 @@ function AppRoutes() {
           <Route path="/onboarding" element={
             <ProtectedRoute requiredRole="Admin">
               <OnboardingPage />
+            </ProtectedRoute>
+          } />
+          <Route path="/shifts" element={
+            <ProtectedRoute requiredRole="Admin">
+              <ShiftsPage />
             </ProtectedRoute>
           } />
           <Route path="/quiz-admin" element={

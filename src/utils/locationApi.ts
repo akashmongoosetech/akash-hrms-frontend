@@ -239,6 +239,34 @@ export const getTrackingStats = async () => {
   return response.data as { success: boolean; data: TrackingStats };
 };
 
+// Consent API functions
+
+export interface LocationConsent {
+  given: boolean;
+  givenAt?: string | null;
+  version?: string;
+  ipAddress?: string;
+  userAgent?: string;
+}
+
+/** Give location tracking consent. */
+export const giveLocationConsent = async (version?: string) => {
+  const response = await API.post('/location/consent/give', { version });
+  return response.data;
+};
+
+/** Revoke location tracking consent. */
+export const revokeLocationConsent = async () => {
+  const response = await API.post('/location/consent/revoke');
+  return response.data;
+};
+
+/** Get current location consent status. */
+export const getLocationConsent = async () => {
+  const response = await API.get('/location/consent');
+  return response.data;
+};
+
 // GeoFence API functions
 
 // Create geofence

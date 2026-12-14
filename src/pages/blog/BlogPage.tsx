@@ -1,7 +1,7 @@
 import React from 'react';
 import { Card, StatusBadge, Button } from '../../components/ui';
 import { useToast } from '../../components/ui/toast';
-import { FileText, Users, Calendar, Search, Star, Clock, Heart, Tag } from 'lucide-react';
+import { FileText, Users, Calendar, Search, Star, Clock, Heart, Tag, Eye } from 'lucide-react';
 
 interface BlogPost {
   _id: string;
@@ -20,7 +20,7 @@ interface BlogStats {
   label: string;
   value: number;
   variant: 'primary' | 'secondary' | 'critical' | 'success' | 'info';
-  icon: React.ComponentType;
+  icon: React.ComponentType<{ className?: string }>;
 }
 
 const blogStats: BlogStats[] = [

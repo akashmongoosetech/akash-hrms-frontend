@@ -49,7 +49,7 @@ interface Course {
   createdBy: string;
   createdByDetails?: Employee;
   thumbnailImage?: string;
-  modules: Module[];
+  modules?: Module[];
   createdAt?: string;
 }
 

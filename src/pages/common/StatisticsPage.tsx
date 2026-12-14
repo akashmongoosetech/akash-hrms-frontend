@@ -38,7 +38,7 @@ interface Employee {
 }
 
 interface StatisticsProps {
-  employeeData: Employee[];
+  employeeData?: Employee[];
 }
 
 interface Report {
