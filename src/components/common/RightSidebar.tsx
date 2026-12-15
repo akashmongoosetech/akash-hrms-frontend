@@ -34,6 +34,8 @@ import {
   HelpCircle,
   MapPin,
   ChevronDown,
+  Video,
+  UsersRound,
 } from "lucide-react";
 import SettingsSidebar from "./SettingsSidebar";
 import {
@@ -342,6 +344,26 @@ export default function RightSidebar() {
           icon: <Rss className="h-5 w-5" />,
           path: "/blog-admin",
           roles: ["Admin", "SuperAdmin"],
+        },
+      ],
+    },
+    {
+      title: "Meetings",
+      icon: <Video className="h-4 w-4" />,
+      items: [
+        {
+          id: "meetings-dashboard",
+          name: "Meetings",
+          icon: <UsersRound className="h-5 w-5" />,
+          path: "/meetings",
+          roles: ["Admin", "SuperAdmin", "Employee", "HR", "Manager"],
+        },
+        {
+          id: "meetings-history",
+          name: "Meeting History",
+          icon: <UsersRound className="h-5 w-5" />,
+          path: "/meetings/history",
+          roles: ["Admin", "SuperAdmin", "Employee", "HR", "Manager"],
         },
       ],
     },

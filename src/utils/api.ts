@@ -89,8 +89,9 @@ const refreshAccessToken = async (): Promise<string> => {
   if (!refreshToken) throw new Error('No refresh token available');
 
   try {
+    const apiBase = ((import.meta as any).env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/api$/, '');
     const response = await axios.post(
-      `${(import.meta as any).env.VITE_API_URL || 'http://localhost:5000'}/api/auth/refresh-token`,
+      `${apiBase}/api/auth/refresh-token`,
       { refreshToken },
       { headers: { 'Content-Type': 'application/json' } }
     );
@@ -112,8 +113,11 @@ API.interceptors.response.use(
     const url = error.config?.url || '';
     const isCredentialFlow = CREDENTIAL_ENDPOINTS.some((path) => url.includes(path));
 
-    // Handle 401 errors with automatic token refresh
-    if (status === 401 && !isCredentialFlow) {
+    // Handle 401 errors with automatic token refresh. When there is no
+    // stored token at all (e.g. a guest joining a meeting via link), a 401
+    // is an expected guest-mode response — never refresh or tear down.
+    const hasStoredToken = !!(localStorage.getItem('token') || localStorage.getItem('refreshToken'));
+    if (status === 401 && !isCredentialFlow && hasStoredToken) {
       const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
 
       // If this is a retry after refresh, don't try again

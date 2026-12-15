@@ -1,12 +1,12 @@
 import toast from 'react-hot-toast';
-import socket from '../utils/socket';
+import socket from '@/utils/socket';
 import {
   updateLocation,
   startTrackingSession,
   stopTrackingSession,
   reportLocationPermission,
   type TrackingSource,
-} from '../utils/locationApi';
+} from '@/utils/locationApi';
 
 /**
  * Application-scoped live location tracker.

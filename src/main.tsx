@@ -58,6 +58,9 @@ import EmployeeQuizPage from './pages/quiz/EmployeeQuizPage';
 import QuizAddEdit from './components/AdminPanel/elements/QuizAddEdit';
 import QuizAssign from './components/AdminPanel/elements/QuizAssign';
 import TakeQuiz from './components/Quiz/TakeQuiz';
+import MeetingsPage from './pages/meetings/MeetingsPage';
+import MeetingJoinPage from './pages/meetings/MeetingJoinPage';
+import MeetingHistoryPage from './pages/meetings/MeetingHistoryPage';
 import './index.css';
 
 function AppRoutes() {
@@ -318,7 +321,20 @@ function AppRoutes() {
               <TakeQuiz />
             </ProtectedRoute>
           } />
+          <Route path="/meetings" element={
+            <ProtectedRoute requiredRole="Employee">
+              <MeetingsPage />
+            </ProtectedRoute>
+          } />
+          <Route path="/meetings/history" element={
+            <ProtectedRoute requiredRole="Employee">
+              <MeetingHistoryPage />
+            </ProtectedRoute>
+          } />
         </Route>
+        {/* Public on purpose: guests with a valid meeting link must be able to
+            join without an HRMS login. Must stay outside ProtectedRoute. */}
+        <Route path="/meeting/join/:meetingId" element={<MeetingJoinPage />} />
       </Routes>
     </BrowserRouter>
   );
