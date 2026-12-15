@@ -112,28 +112,31 @@ export const MeetingWaitingRoom: React.FC<MeetingWaitingRoomProps> = ({
     window.history.back();
   };
 
+  const initials = (participantName || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(n => n[0]).join('').toUpperCase() || '?';
+  const elapsed = `${Math.floor(countdown / 60)}:${String(countdown % 60).padStart(2, '0')}`;
+
   if (status !== 'waiting') {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-100 p-4">
-        <Card className="max-w-md w-full">
-          <CardContent className="p-8 text-center">
-            <div className="h-16 w-16 mx-auto mb-4 bg-red-100 rounded-full flex items-center justify-center">
-              <XCircle className="h-8 w-8 text-red-600" />
+      <div className="min-h-[100dvh] flex items-center justify-center bg-meet-lightbg p-4">
+        <Card className="max-w-md w-full rounded-[24px] shadow-[0_1px_2px_rgba(60,64,67,0.3),0_8px_24px_rgba(60,64,67,0.15)] border-meet-divider">
+          <CardContent className="px-6 py-8 text-center">
+            <div className="h-16 w-16 mx-auto mb-4 bg-meet-red/10 rounded-full flex items-center justify-center">
+              <XCircle className="h-8 w-8 text-meet-red" aria-hidden />
             </div>
-            <h2 className="text-xl font-semibold text-slate-900 mb-2">
-              {status === 'rejected' ? 'Request Declined' : 'Meeting Ended'}
+            <h2 className="text-xl font-medium text-meet-ink mb-2">
+              {status === 'rejected' ? 'Request declined' : 'Meeting ended'}
             </h2>
-            <p className="text-slate-600 mb-6">
+            <p className="text-meet-mutedtext mb-6" role="alert">
               {status === 'rejected'
                 ? 'The host has declined your request to join the meeting.'
                 : 'This meeting has ended while you were waiting.'}
             </p>
-            <div className="flex justify-center gap-2">
+            <div className="flex flex-wrap justify-center gap-2">
               {status === 'rejected' && onReRequest && (
-                <Button onClick={onReRequest}>Request Again</Button>
+                <Button type="button" className="min-h-11 rounded-full px-5 bg-meet-blue hover:bg-meet-blue-hover" onClick={onReRequest}>Request again</Button>
               )}
-              <Button variant="outline" onClick={() => window.history.back()}>
-                Go Back
+              <Button type="button" variant="outline" className="min-h-11 rounded-full px-5 border-meet-divider" onClick={() => window.history.back()}>
+                Go back
               </Button>
             </div>
           </CardContent>
@@ -143,71 +146,71 @@ export const MeetingWaitingRoom: React.FC<MeetingWaitingRoomProps> = ({
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-100 p-4">
-      <Card className="max-w-2xl w-full">
-        <CardContent className="p-8">
-          <div className="text-center mb-8">
-            <div className="h-20 w-20 mx-auto mb-4 bg-blue-100 rounded-full flex items-center justify-center">
-              <Video className="h-10 w-10 text-blue-600" />
+    <div className="min-h-[100dvh] flex items-center justify-center bg-meet-lightbg p-3 sm:p-6">
+      <Card className="max-w-2xl w-full rounded-[24px] shadow-[0_1px_2px_rgba(60,64,67,0.3),0_8px_24px_rgba(60,64,67,0.15)] border-meet-divider">
+        <CardContent className="p-5 sm:p-8">
+          <div className="text-center mb-6 sm:mb-8">
+            <div className="h-16 w-16 sm:h-20 sm:w-20 mx-auto mb-4 bg-meet-blue/10 rounded-full flex items-center justify-center">
+              <Video className="h-8 w-8 sm:h-10 sm:w-10 text-meet-blue" aria-hidden />
             </div>
-            <h1 className="text-2xl font-bold text-slate-900 mb-1">Waiting for Host</h1>
-            <p className="text-slate-600">
-              {meeting.title} • Hosted by {meeting.hostName}
+            <h1 className="text-xl sm:text-2xl font-medium text-meet-ink mb-1">Waiting for the host</h1>
+            <p className="text-meet-mutedtext break-words">
+              {meeting.title} • Hosted by {meeting.hostName || 'the host'}
             </p>
           </div>
 
-          <Separator className="my-6" />
+          <Separator className="my-5 sm:my-6 bg-meet-divider" />
 
-          <div className="bg-slate-50 rounded-xl p-4 mb-6">
-            <div className="flex items-center gap-4">
-              <Avatar className="h-14 w-14 bg-blue-500">
-                <AvatarFallback className="text-xl">
-                  {participantName.split(' ').map(n => n[0]).join('').toUpperCase()}
+          <div className="bg-meet-lightbg rounded-2xl p-4 mb-6">
+            <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+              <Avatar className="h-12 w-12 sm:h-14 sm:w-14 shrink-0">
+                <AvatarFallback className="bg-meet-tile text-white text-lg font-medium">
+                  {initials}
                 </AvatarFallback>
               </Avatar>
-              <div>
-                <p className="font-semibold text-slate-900 text-lg">{participantName}</p>
-                <p className="text-sm text-slate-500">Waiting to be admitted</p>
+              <div className="min-w-0">
+                <p className="font-medium text-meet-ink text-base sm:text-lg truncate" title={participantName}>{participantName}</p>
+                <p className="text-sm text-meet-mutedtext">Waiting to be admitted</p>
               </div>
             </div>
           </div>
 
-          <div className="text-center mb-6">
-            <div className="flex justify-center gap-2 mb-4">
+          <div className="text-center mb-6" role="status" aria-live="polite">
+            <div className="flex justify-center gap-2 mb-4" aria-hidden>
               {[1, 2, 3].map(i => (
                 <div
                   key={i}
-                  className="h-2 w-2 bg-blue-500 rounded-full animate-bounce"
+                  className="h-2 w-2 bg-meet-blue rounded-full animate-bounce"
                   style={{ animationDelay: `${i * 150}ms` }}
                 />
               ))}
             </div>
-            <p className="text-slate-500">The host has been notified. Please wait...</p>
-            <p className="text-xs text-slate-400 mt-1">Waiting for {countdown}s</p>
+            <p className="text-meet-mutedtext">The host has been notified. Please wait…</p>
+            <p className="text-xs text-meet-mutedtext mt-1">Waiting for {elapsed}</p>
           </div>
 
-          <div className="border-t border-slate-200 pt-6">
-            <h3 className="font-medium text-slate-900 mb-4">Meeting Details</h3>
-            <div className="grid grid-cols-2 gap-4 text-sm">
-              <div className="p-3 bg-slate-50 rounded-lg">
-                <p className="text-slate-500">Meeting ID</p>
-                <p className="font-mono font-medium text-slate-900">{meeting.meetingId}</p>
+          <div className="border-t border-meet-divider pt-6">
+            <h3 className="font-medium text-meet-ink mb-4">Meeting details</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 text-sm">
+              <div className="p-3 bg-meet-lightbg rounded-xl min-w-0">
+                <p className="text-meet-mutedtext">Meeting ID</p>
+                <p className="font-mono font-medium text-meet-ink break-all">{meeting.meetingId}</p>
               </div>
-              <div className="p-3 bg-slate-50 rounded-lg">
-                <p className="text-slate-500">Participants</p>
-                <p className="font-medium text-slate-900">{meeting.participantCount} joined</p>
+              <div className="p-3 bg-meet-lightbg rounded-xl">
+                <p className="text-meet-mutedtext">Participants</p>
+                <p className="font-medium text-meet-ink">{meeting.participantCount ?? 0} joined</p>
               </div>
               {meeting.scheduledAt && (
-                <div className="p-3 bg-slate-50 rounded-lg">
-                  <p className="text-slate-500">Scheduled</p>
-                  <p className="font-medium text-slate-900">
+                <div className="p-3 bg-meet-lightbg rounded-xl">
+                  <p className="text-meet-mutedtext">Scheduled</p>
+                  <p className="font-medium text-meet-ink">
                     {new Date(meeting.scheduledAt).toLocaleDateString()}
                   </p>
                 </div>
               )}
-              <div className="p-3 bg-slate-50 rounded-lg">
-                <p className="text-slate-500">Waiting Room</p>
-                <p className="font-medium text-slate-900">
+              <div className="p-3 bg-meet-lightbg rounded-xl">
+                <p className="text-meet-mutedtext">Waiting room</p>
+                <p className="font-medium text-meet-ink">
                   {meeting.settings?.waitingRoom ? 'Enabled' : 'Disabled'}
                 </p>
               </div>
@@ -215,9 +218,9 @@ export const MeetingWaitingRoom: React.FC<MeetingWaitingRoomProps> = ({
           </div>
 
           <div className="mt-6">
-            <Button variant="outline" className="w-full" onClick={handleLeave}>
-              <X className="h-4 w-4 mr-2" />
-              Leave Waiting Room
+            <Button type="button" variant="outline" className="w-full min-h-11 rounded-full border-meet-divider" onClick={handleLeave}>
+              <X className="h-4 w-4 mr-2" aria-hidden />
+              Leave waiting room
             </Button>
           </div>
         </CardContent>

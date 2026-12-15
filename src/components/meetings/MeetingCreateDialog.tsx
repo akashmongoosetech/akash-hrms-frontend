@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import API from '../../utils/api';
-import { X, Calendar, Clock, Users, Globe, Lock, Mic, Video, Settings } from 'lucide-react';
+import { Calendar, Clock, Users, Loader2, Lock, Mic, Video, Settings } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -18,7 +18,6 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
-  DialogTrigger,
 } from '@/components/ui/dialog';
 import {
   Switch,
@@ -61,6 +60,8 @@ export const MeetingCreateDialog: React.FC<MeetingCreateDialogProps> = ({
   const { toast } = useToast();
   const [meetingPassword, setMeetingPassword] = useState('');
   const [pickerUsers, setPickerUsers] = useState<PickerUser[]>([]);
+  const [pickerLoading, setPickerLoading] = useState(false);
+  const [pickerError, setPickerError] = useState(false);
   const [pickerSearch, setPickerSearch] = useState('');
   const [selectedParticipantIds, setSelectedParticipantIds] = useState<string[]>([]);
 
@@ -170,12 +171,6 @@ export const MeetingCreateDialog: React.FC<MeetingCreateDialogProps> = ({
     }));
   };
 
-  const handleDateChange = (date: Date | undefined) => {
-    if (date) {
-      handleInputChange('scheduledAt', format(date, 'yyyy-MM-dd'));
-    }
-  };
-
   const now = new Date();
   const defaultStartTime = format(startOfHour(addMinutes(now, 15)), 'HH:mm');
   const defaultDate = format(now, 'yyyy-MM-dd');
@@ -239,11 +234,16 @@ export const MeetingCreateDialog: React.FC<MeetingCreateDialogProps> = ({
       setSelectedParticipantIds([]);
     }
     let cancelled = false;
+    setPickerLoading(true);
+    setPickerError(false);
     API.get('/users?limit=200')
       .then(res => {
         if (!cancelled) setPickerUsers(res.data.users || []);
       })
-      .catch(() => { if (!cancelled) setPickerUsers([]); });
+      .catch(() => {
+        if (!cancelled) { setPickerUsers([]); setPickerError(true); }
+      })
+      .finally(() => { if (!cancelled) setPickerLoading(false); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
@@ -259,14 +259,9 @@ export const MeetingCreateDialog: React.FC<MeetingCreateDialogProps> = ({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-2xl max-h-[90dvh] overflow-y-auto rounded-[24px]">
         <DialogHeader>
-          <DialogTitle className="flex items-center justify-between">
-            <span>{isEdit ? 'Edit Meeting' : activeTab === 'instant' ? 'Start Instant Meeting' : 'Schedule Meeting'}</span>
-            <Button variant="ghost" size="icon" onClick={onClose}>
-              <X className="h-4 w-4" />
-            </Button>
-          </DialogTitle>
+          <DialogTitle>{isEdit ? 'Edit meeting' : activeTab === 'instant' ? 'Start instant meeting' : 'Schedule meeting'}</DialogTitle>
           <DialogDescription>
             {activeTab === 'instant'
               ? 'Start a meeting right now and invite participants'
@@ -275,31 +270,35 @@ export const MeetingCreateDialog: React.FC<MeetingCreateDialogProps> = ({
         </DialogHeader>
 
         <form onSubmit={handleSubmit}>
-          <div className="space-y-4 py-4">
+          <div className="space-y-4 py-2">
             {/* Meeting Type Tabs */}
-            <div className="flex border-b border-slate-200">
+            <div className="flex border-b border-meet-divider" role="tablist" aria-label="Meeting type">
               <button
                 type="button"
-                className={`flex-1 py-2 px-4 text-sm font-medium border-b-2 transition-colors ${
+                role="tab"
+                aria-selected={activeTab === 'instant'}
+                className={`flex-1 min-h-11 py-2 px-4 text-sm font-medium border-b-2 transition-colors ${
                   activeTab === 'instant'
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-700'
+                    ? 'border-meet-blue text-meet-blue'
+                    : 'border-transparent text-meet-mutedtext hover:text-meet-ink'
                 }`}
                 onClick={() => setActiveTab('instant')}
               >
-                <Video className="h-4 w-4 mr-2 inline" />
+                <Video className="h-4 w-4 mr-2 inline" aria-hidden />
                 Instant
               </button>
               <button
                 type="button"
-                className={`flex-1 py-2 px-4 text-sm font-medium border-b-2 transition-colors ${
+                role="tab"
+                aria-selected={activeTab === 'scheduled'}
+                className={`flex-1 min-h-11 py-2 px-4 text-sm font-medium border-b-2 transition-colors ${
                   activeTab === 'scheduled'
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-700'
+                    ? 'border-meet-blue text-meet-blue'
+                    : 'border-transparent text-meet-mutedtext hover:text-meet-ink'
                 }`}
                 onClick={() => setActiveTab('scheduled')}
               >
-                <Calendar className="h-4 w-4 mr-2 inline" />
+                <Calendar className="h-4 w-4 mr-2 inline" aria-hidden />
                 Scheduled
               </button>
             </div>
@@ -307,19 +306,21 @@ export const MeetingCreateDialog: React.FC<MeetingCreateDialogProps> = ({
             {/* Basic Info */}
             <div className="space-y-4">
               <div>
-                <Label htmlFor="title">Meeting Title *</Label>
+                <Label htmlFor="title">Meeting title *</Label>
                 <Input
                   id="title"
                   value={formData.title}
                   onChange={e => handleInputChange('title', e.target.value)}
                   placeholder="Enter meeting title"
-                  className="mt-1"
+                  className="mt-1 min-h-11"
+                  aria-invalid={!!errors.title}
+                  aria-describedby={errors.title ? 'titleError' : undefined}
                 />
-                {errors.title && <p className="text-sm text-red-600 mt-1">{errors.title}</p>}
+                {errors.title && <p id="titleError" role="alert" className="text-sm text-meet-red mt-1">{errors.title}</p>}
               </div>
 
               <div>
-                <Label htmlFor="description">Description (Optional)</Label>
+                <Label htmlFor="description">Description (optional)</Label>
                 <Textarea
                   id="description"
                   value={formData.description}
@@ -331,17 +332,17 @@ export const MeetingCreateDialog: React.FC<MeetingCreateDialogProps> = ({
               </div>
 
               <div>
-                <Label htmlFor="meetingPassword">Meeting Password (Optional)</Label>
+                <Label htmlFor="meetingPassword">Meeting password (optional)</Label>
                 <Input
                   id="meetingPassword"
                   type="password"
                   value={meetingPassword}
                   onChange={e => setMeetingPassword(e.target.value)}
                   placeholder={isEdit ? 'Leave blank to keep current password' : 'Set a password for this meeting'}
-                  className="mt-1"
+                  className="mt-1 min-h-11"
                   autoComplete="new-password"
                 />
-                <p className="text-xs text-slate-500 mt-1">Participants must enter this password to join. The host is exempt.</p>
+                <p className="text-xs text-meet-mutedtext mt-1.5">Participants must enter this password to join. The host is exempt.</p>
               </div>
 
               {/* Scheduled Meeting Fields */}
@@ -355,20 +356,24 @@ export const MeetingCreateDialog: React.FC<MeetingCreateDialogProps> = ({
                       value={formData.scheduledAt}
                       onChange={e => handleInputChange('scheduledAt', e.target.value)}
                       min={defaultDate}
-                      className="mt-1"
+                      className="mt-1 min-h-11"
+                      aria-invalid={!!errors.scheduledAt}
+                      aria-describedby={errors.scheduledAt ? 'scheduledAtError' : undefined}
                     />
-                    {errors.scheduledAt && <p className="text-sm text-red-600 mt-1">{errors.scheduledAt}</p>}
+                    {errors.scheduledAt && <p id="scheduledAtError" role="alert" className="text-sm text-meet-red mt-1">{errors.scheduledAt}</p>}
                   </div>
                   <div>
-                    <Label htmlFor="startTime">Start Time *</Label>
+                    <Label htmlFor="startTime">Start time *</Label>
                     <Input
                       id="startTime"
                       type="time"
                       value={formData.startTime}
                       onChange={e => handleInputChange('startTime', e.target.value)}
-                      className="mt-1"
+                      className="mt-1 min-h-11"
+                      aria-invalid={!!errors.startTime}
+                      aria-describedby={errors.startTime ? 'startTimeError' : undefined}
                     />
-                    {errors.startTime && <p className="text-sm text-red-600 mt-1">{errors.startTime}</p>}
+                    {errors.startTime && <p id="startTimeError" role="alert" className="text-sm text-meet-red mt-1">{errors.startTime}</p>}
                   </div>
                   <div>
                     <Label htmlFor="duration">Duration (minutes)</Label>
@@ -376,7 +381,7 @@ export const MeetingCreateDialog: React.FC<MeetingCreateDialogProps> = ({
                       value={formData.duration.toString()}
                       onValueChange={v => handleInputChange('duration', parseInt(v))}
                     >
-                      <SelectTrigger>
+                      <SelectTrigger id="duration" className="mt-1 min-h-11">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -387,12 +392,12 @@ export const MeetingCreateDialog: React.FC<MeetingCreateDialogProps> = ({
                     </Select>
                   </div>
                   <div>
-                    <Label htmlFor="timeZone">Time Zone</Label>
+                    <Label htmlFor="timeZone">Time zone</Label>
                     <Input
                       id="timeZone"
                       value={formData.timeZone}
                       onChange={e => handleInputChange('timeZone', e.target.value)}
-                      className="mt-1"
+                      className="mt-1 min-h-11"
                       readOnly
                     />
                   </div>
@@ -403,9 +408,9 @@ export const MeetingCreateDialog: React.FC<MeetingCreateDialogProps> = ({
 
               {/* Settings */}
               <div>
-                <h4 className="font-medium text-slate-900 mb-3 flex items-center gap-2">
-                  <Settings className="h-4 w-4" />
-                  Meeting Settings
+                <h4 className="font-medium text-meet-ink mb-3 flex items-center gap-2">
+                  <Settings className="h-4 w-4" aria-hidden />
+                  Meeting settings
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <SettingToggle
@@ -478,22 +483,15 @@ export const MeetingCreateDialog: React.FC<MeetingCreateDialogProps> = ({
                     checked={formData.settings.videoOnEntry}
                     onChange={v => handleSettingChange('videoOnEntry', v)}
                   />
-                  <SettingToggle
-                    label="Enable Recording"
-                    description="Allow meeting recording (if supported)"
-                    icon={Video}
-                    checked={formData.settings.recordingEnabled}
-                    onChange={v => handleSettingChange('recordingEnabled', v)}
-                  />
                 </div>
                 <div className="mt-4">
-                  <Label htmlFor="maxParticipants">Max Participants</Label>
+                  <Label htmlFor="maxParticipants">Max participants</Label>
                   <Input
                     id="maxParticipants"
                     type="number"
                     value={formData.settings.maxParticipants}
                     onChange={e => handleSettingChange('maxParticipants', parseInt(e.target.value) || 100)}
-                    className="mt-1 w-[150px]"
+                    className="mt-1 w-[150px] min-h-11"
                     min={2}
                     max={500}
                   />
@@ -503,51 +501,62 @@ export const MeetingCreateDialog: React.FC<MeetingCreateDialogProps> = ({
 
               {/* Participants */}
               <div>
-                <Label htmlFor="participantSearch">Invite Participants (optional)</Label>
-                <p className="text-xs text-slate-500 mt-1">
+                <Label htmlFor="participantSearch">Invite participants (optional)</Label>
+                <p className="text-xs text-meet-mutedtext mt-1">
                   Invited employees see this meeting in their list. Anyone with the join link can also join as a guest when guest access is enabled.
                 </p>
                 <Input
                   id="participantSearch"
+                  type="search"
                   value={pickerSearch}
                   onChange={e => setPickerSearch(e.target.value)}
-                  placeholder="Search employees by name or email..."
-                  className="mt-2"
+                  placeholder="Search employees by name or email"
+                  className="mt-2 min-h-11"
+                  aria-label="Search employees to invite"
                 />
-                <div className="mt-2 max-h-44 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100">
-                  {filteredPickerUsers.length === 0 ? (
-                    <p className="px-3 py-3 text-sm text-slate-500">No employees found</p>
+                <div className="mt-2 max-h-44 overflow-y-auto border border-meet-divider rounded-xl divide-y divide-meet-divider/60">
+                  {pickerLoading ? (
+                    <p className="px-3 py-3 text-sm text-meet-mutedtext flex items-center gap-2" role="status">
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Loading employees…
+                    </p>
+                  ) : pickerError ? (
+                    <p className="px-3 py-3 text-sm text-meet-red" role="alert">
+                      Could not load employees. You can still create the meeting without invites.
+                    </p>
+                  ) : filteredPickerUsers.length === 0 ? (
+                    <p className="px-3 py-3 text-sm text-meet-mutedtext">No employees match your search.</p>
                   ) : filteredPickerUsers.map(user => {
                     const label = `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.name || user.email || user._id;
                     const checked = selectedParticipantIds.includes(user._id);
                     return (
-                      <label key={user._id} className="flex items-center gap-3 px-3 py-2 cursor-pointer hover:bg-slate-50">
+                      <label key={user._id} className="flex items-center gap-3 px-3 py-2 min-h-11 cursor-pointer hover:bg-meet-lightbg">
                         <input
                           type="checkbox"
                           checked={checked}
                           onChange={() => toggleParticipant(user._id)}
-                          className="h-4 w-4"
+                          className="h-5 w-5 shrink-0 accent-meet-blue"
                         />
                         <span className="flex-1 min-w-0">
-                          <span className="block text-sm font-medium text-slate-800 truncate">{label}</span>
-                          {user.email && <span className="block text-xs text-slate-500 truncate">{user.email}</span>}
+                          <span className="block text-sm font-medium text-meet-ink truncate">{label}</span>
+                          {user.email && <span className="block text-xs text-meet-mutedtext truncate">{user.email}</span>}
                         </span>
                       </label>
                     );
                   })}
                 </div>
                 {selectedParticipantIds.length > 0 && (
-                  <p className="text-xs text-slate-500 mt-1">{selectedParticipantIds.length} participant(s) invited</p>
+                  <p className="text-xs text-meet-mutedtext mt-1.5" aria-live="polite">{selectedParticipantIds.length} participant(s) invited</p>
                 )}
               </div>
             </div>
 
-            <DialogFooter className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={onClose} disabled={loading}>
+            <DialogFooter className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" className="min-h-11 rounded-full px-5 border-meet-divider" onClick={onClose} disabled={loading}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={loading}>
-                {loading ? (isEdit ? 'Saving...' : 'Creating...') : isEdit ? 'Save Changes' : activeTab === 'instant' ? 'Start Meeting' : 'Schedule Meeting'}
+              <Button type="submit" className="min-h-11 rounded-full px-5 bg-meet-blue hover:bg-meet-blue-hover" disabled={loading}>
+                {loading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" aria-hidden /> : null}
+                {loading ? (isEdit ? 'Saving…' : 'Creating…') : isEdit ? 'Save changes' : activeTab === 'instant' ? 'Start meeting' : 'Schedule meeting'}
               </Button>
             </DialogFooter>
           </form>
@@ -570,15 +579,18 @@ const SettingToggle: React.FC<SettingToggleProps> = ({
   icon: Icon,
   checked,
   onChange,
-}) => (
-  <label className="flex items-start gap-3 cursor-pointer group">
-    <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 text-slate-600 group-hover:bg-blue-50 group-hover:text-blue-600 transition-colors">
-      <Icon className="h-5 w-5" />
+}) => {
+  const switchId = React.useId();
+  return (
+    <div className="flex items-start gap-3">
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-meet-lightbg text-meet-mutedtext" aria-hidden>
+        <Icon className="h-5 w-5" />
+      </div>
+      <div className="flex-1 min-w-0">
+        <Label htmlFor={switchId} className="text-sm font-medium text-meet-ink cursor-pointer">{label}</Label>
+        <p className="text-xs text-meet-mutedtext mt-0.5">{description}</p>
+      </div>
+      <Switch id={switchId} checked={checked} onCheckedChange={onChange} aria-label={label} />
     </div>
-    <div className="flex-1">
-      <p className="text-sm font-medium text-slate-900">{label}</p>
-      <p className="text-xs text-slate-500">{description}</p>
-    </div>
-    <Switch checked={checked} onCheckedChange={onChange} />
-  </label>
-);
+  );
+};

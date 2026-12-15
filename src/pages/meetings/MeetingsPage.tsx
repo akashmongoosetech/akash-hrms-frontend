@@ -54,11 +54,20 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Separator } from '@/components/ui/separator';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useToast } from '../../hooks/use-toast';
-import Toaster from '@/components/common/Toaster';
 import { MeetingCreateDialog } from '../../components/meetings/MeetingCreateDialog';
 import { MeetingJoinDialog } from '../../components/meetings/MeetingJoinDialog';
 import { MeetingDetailDialog } from '../../components/meetings/MeetingDetailDialog';
@@ -133,33 +142,91 @@ const MeetingsPage: React.FC = () => {
 
   useEffect(() => {
     setPagination(prev => ({ ...prev, page: 1 }));
-  }, [statusFilter, typeFilter, debouncedSearch, scopeFilter]);
+  }, [statusFilter, typeFilter, debouncedSearch, scopeFilter, activeTab]);
 
   const fetchMeetings = useCallback(async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams({
-        page: pagination.page.toString(),
-        limit: pagination.limit.toString(),
-      });
-      if (statusFilter !== 'all') params.append('status', statusFilter);
-      if (typeFilter !== 'all') params.append('type', typeFilter);
-      if (debouncedSearch.trim()) params.append('search', debouncedSearch.trim());
-      if (scopeFilter !== 'related') params.append('scope', scopeFilter);
+      const buildParams = (status: string | null, page: number, limit: number) => {
+        const params = new URLSearchParams({
+          page: page.toString(),
+          limit: limit.toString(),
+        });
+        if (status) params.append('status', status);
+        if (typeFilter !== 'all') params.append('type', typeFilter);
+        if (debouncedSearch.trim()) params.append('search', debouncedSearch.trim());
+        if (scopeFilter !== 'related') params.append('scope', scopeFilter);
+        return params;
+      };
 
-      const response = await API.get(`/meetings?${params.toString()}`);
-      setMeetings(response.data.meetings);
+      // The API accepts a single exact `status`, so multi-status tabs
+      // (upcoming = scheduled+waiting, previous = ended+cancelled+expired)
+      // are fetched per status, merged, and paginated client-side. This
+      // replaces the old behaviour of filtering only the current server
+      // page, which made tabs falsely appear empty.
+      const TAB_STATUSES: Record<string, string[] | null> = {
+        upcoming: ['scheduled', 'waiting'],
+        ongoing: ['live'],
+        previous: ['ended', 'cancelled', 'expired'],
+        all: null,
+      };
+      const explicitStatus = statusFilter !== 'all' ? [statusFilter] : TAB_STATUSES[activeTab];
+
+      if (!explicitStatus) {
+        const response = await API.get(`/meetings?${buildParams(null, pagination.page, pagination.limit).toString()}`);
+        setMeetings(response.data.meetings);
+        setStats({
+          upcoming: response.data.summary?.upcoming || 0,
+          ongoing: response.data.summary?.ongoing || 0,
+          previous: response.data.summary?.previous || 0,
+          total: response.data.pagination?.total || 0,
+        });
+        setPagination(prev => ({
+          ...prev,
+          total: response.data.pagination.total,
+          pages: response.data.pagination.pages,
+        }));
+        return;
+      }
+
+      const responses = await Promise.all(
+        explicitStatus.map(status => API.get(`/meetings?${buildParams(status, 1, 100).toString()}`))
+      );
+      const byId = new Map<string, Meeting>();
+      for (const r of responses) {
+        for (const m of (r.data.meetings || []) as Meeting[]) byId.set(m._id, m);
+      }
+      let merged = Array.from(byId.values());
+      // Preserve the date-aware upcoming/previous semantics previously done
+      // by the client-side filter.
+      const today = startOfDay(new Date());
+      if (activeTab === 'upcoming' && statusFilter === 'all') {
+        merged = merged.filter(m => !m.scheduledAt || isAfter(new Date(m.scheduledAt), today) || new Date(m.scheduledAt).getTime() === today.getTime());
+        merged.sort((a, b) => {
+          const at = a.scheduledAt ? new Date(a.scheduledAt).getTime() : Number.MAX_SAFE_INTEGER;
+          const bt = b.scheduledAt ? new Date(b.scheduledAt).getTime() : Number.MAX_SAFE_INTEGER;
+          return at - bt;
+        });
+      } else if (activeTab === 'previous' && statusFilter === 'all') {
+        merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      } else {
+        merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      }
+
+      const first = responses[0];
       setStats({
-        upcoming: response.data.summary?.upcoming || 0,
-        ongoing: response.data.summary?.ongoing || 0,
-        previous: response.data.summary?.previous || 0,
-        total: response.data.pagination?.total || 0,
+        upcoming: first?.data.summary?.upcoming || 0,
+        ongoing: first?.data.summary?.ongoing || 0,
+        previous: first?.data.summary?.previous || 0,
+        total: first?.data.summary
+          ? (first.data.summary.upcoming || 0) + (first.data.summary.ongoing || 0) + (first.data.summary.previous || 0)
+          : merged.length,
       });
-      setPagination(prev => ({
-        ...prev,
-        total: response.data.pagination.total,
-        pages: response.data.pagination.pages,
-      }));
+      const total = merged.length;
+      const pages = Math.max(1, Math.ceil(total / pagination.limit));
+      const safePage = Math.min(pagination.page, pages);
+      setMeetings(merged.slice((safePage - 1) * pagination.limit, safePage * pagination.limit));
+      setPagination(prev => ({ ...prev, page: safePage, total, pages }));
     } catch (error) {
       console.error('Error fetching meetings:', error);
       toast({
@@ -170,7 +237,7 @@ const MeetingsPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [pagination.page, pagination.limit, statusFilter, typeFilter, debouncedSearch, scopeFilter, toast]);
+  }, [pagination.page, pagination.limit, statusFilter, typeFilter, debouncedSearch, scopeFilter, activeTab, toast]);
 
   useEffect(() => {
     fetchMeetings();
@@ -220,8 +287,12 @@ const MeetingsPage: React.FC = () => {
     setShowCreateDialog(true);
   };
 
+  const [confirmMeeting, setConfirmMeeting] = useState<Meeting | null>(null);
+  const [confirmAction, setConfirmAction] = useState<'delete' | 'end'>('delete');
+  const requestDeleteMeeting = (meeting: Meeting) => { setConfirmAction('delete'); setConfirmMeeting(meeting); };
+  const requestEndMeeting = (meeting: Meeting) => { setConfirmAction('end'); setConfirmMeeting(meeting); };
+
   const handleDeleteMeeting = async (meeting: Meeting) => {
-    if (!window.confirm(`Delete "${meeting.title}"? The meeting will be cancelled and removed from your upcoming meetings.`)) return;
     try {
       await API.delete(`/meetings/${meeting._id}`);
       toast({ title: 'Meeting deleted', description: 'The meeting has been cancelled' });
@@ -255,7 +326,6 @@ const MeetingsPage: React.FC = () => {
   };
 
   const handleEndMeeting = async (meeting: Meeting) => {
-    if (!window.confirm(`End "${meeting.title}" for everyone?`)) return;
     try {
       await API.post(`/meetings/${meeting._id}/end`, {});
       toast({ title: 'Meeting ended', description: 'The meeting has ended' });
@@ -265,63 +335,105 @@ const MeetingsPage: React.FC = () => {
     }
   };
 
-  const filteredMeetings = meetings.filter(m => {
-    if (activeTab === 'upcoming') {
-      return ['scheduled', 'waiting'].includes(m.status) &&
-        (!m.scheduledAt || isAfter(new Date(m.scheduledAt), startOfDay(new Date())));
-    }
-    if (activeTab === 'ongoing') {
-      return m.status === 'live';
-    }
-    if (activeTab === 'previous') {
-      return ['ended', 'cancelled', 'expired'].includes(m.status) ||
-        (m.scheduledAt && isBefore(new Date(m.scheduledAt), startOfDay(new Date())) && !['scheduled', 'waiting'].includes(m.status));
-    }
-    return true;
-  });
+  // `meetings` already holds the current tab's page (fetchMeetings applies
+  // the tab's statuses server-side / merged client-side and paginates).
+  const filteredMeetings = meetings;
+
+  const paginationControls = pagination.pages > 1 ? (
+    <div className="flex flex-wrap items-center justify-center gap-2 mt-4">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="min-h-11 rounded-full px-4"
+        onClick={() => setPagination(p => ({ ...p, page: Math.max(1, p.page - 1) }))}
+        disabled={pagination.page === 1}
+      >
+        Previous
+      </Button>
+      <span className="px-2 text-sm text-meet-mutedtext" aria-live="polite">
+        Page {pagination.page} of {pagination.pages}
+      </span>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="min-h-11 rounded-full px-4"
+        onClick={() => setPagination(p => ({ ...p, page: Math.min(pagination.pages, p.page + 1) }))}
+        disabled={pagination.page === pagination.pages}
+      >
+        Next
+      </Button>
+    </div>
+  ) : null;
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-6">
-      <Toaster />
-
+    <div className="p-4 sm:p-6 lg:p-8 space-y-5 sm:space-y-6 max-w-[1400px] mx-auto w-full">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Meetings</h1>
-          <p className="text-slate-500 mt-1">Create, join, and manage your video meetings</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={() => navigate('/meetings/history')}>
-            <Clock className="h-4 w-4 mr-2" />
-            History
-          </Button>
-          <Button variant="outline" onClick={() => setShowJoinDialog(true)}>
-            <ExternalLink className="h-4 w-4 mr-2" />
-            Join Meeting
-          </Button>
-          <Button onClick={handleStartInstantMeeting}>
-            <Video className="h-4 w-4 mr-2" />
-            New Meeting
-          </Button>
-        </div>
+      <div className="flex flex-col gap-1">
+        <h1 className="text-2xl sm:text-[28px] font-medium text-meet-ink">Meetings</h1>
+        <p className="text-sm sm:text-base text-meet-mutedtext">Secure video meetings for your team — create, schedule, or join with a code.</p>
       </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* Hero: create / join (Meet home pattern, real actions only) */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card className="rounded-[24px] border-meet-divider shadow-none">
+          <CardContent className="p-5 sm:p-6">
+            <div className="flex items-center gap-2 text-meet-blue mb-2">
+              <Video className="h-5 w-5" aria-hidden />
+              <span className="text-sm font-medium">New meeting</span>
+            </div>
+            <p className="text-meet-ink font-medium text-lg leading-snug">Start or schedule a video meeting</p>
+            <p className="text-sm text-meet-mutedtext mt-1">Instant meetings start now. Scheduled meetings can be shared with your team.</p>
+            <div className="flex flex-wrap gap-2 mt-4">
+              <Button type="button" onClick={handleStartInstantMeeting} className="min-h-11 rounded-full px-5 bg-meet-blue hover:bg-meet-blue-hover">
+                <Video className="h-4 w-4 mr-2" aria-hidden />
+                New meeting
+              </Button>
+              <Button type="button" variant="outline" onClick={handleScheduleMeeting} className="min-h-11 rounded-full px-5 border-meet-divider">
+                <Calendar className="h-4 w-4 mr-2" aria-hidden />
+                Schedule
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => navigate('/meetings/history')} className="min-h-11 rounded-full px-4 text-meet-blue hover:bg-meet-blue/10">
+                <Clock className="h-4 w-4 mr-2" aria-hidden />
+                History
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+        <Card className="rounded-[24px] border-meet-divider shadow-none">
+          <CardContent className="p-5 sm:p-6">
+            <div className="flex items-center gap-2 text-meet-blue mb-2">
+              <ExternalLink className="h-5 w-5" aria-hidden />
+              <span className="text-sm font-medium">Join a meeting</span>
+            </div>
+            <p className="text-meet-ink font-medium text-lg leading-snug">Have a code or link?</p>
+            <p className="text-sm text-meet-mutedtext mt-1">Enter the meeting code from your invite to check your camera before joining.</p>
+            <div className="mt-4">
+              <Button type="button" variant="outline" onClick={() => setShowJoinDialog(true)} className="min-h-11 rounded-full px-5 border-meet-divider">
+                Enter a meeting code
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Stats (from the API summary) */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
         {[
-          { label: 'Upcoming', value: stats.upcoming, icon: Calendar, cls: 'bg-blue-50 text-blue-600' },
-          { label: 'Ongoing Now', value: stats.ongoing, icon: Video, cls: 'bg-green-50 text-green-600' },
-          { label: 'Completed', value: stats.previous, icon: CheckCircle, cls: 'bg-purple-50 text-purple-600' },
-          { label: 'Total Meetings', value: stats.total, icon: Users, cls: 'bg-orange-50 text-orange-600' },
+          { label: 'Upcoming', value: stats.upcoming, icon: Calendar, cls: 'bg-meet-blue/10 text-meet-blue' },
+          { label: 'Ongoing now', value: stats.ongoing, icon: Video, cls: 'bg-meet-green/10 text-meet-green' },
+          { label: 'Completed', value: stats.previous, icon: CheckCircle, cls: 'bg-meet-tile/20 text-meet-ink' },
+          { label: 'Total meetings', value: stats.total, icon: Users, cls: 'bg-meet-yellow/15 text-meet-ink' },
         ].map(s => (
-          <Card key={s.label} className="shadow-none">
-            <CardContent className="p-4 flex items-center gap-3">
-              <div className={`h-10 w-10 rounded-xl flex items-center justify-center ${s.cls}`}>
+          <Card key={s.label} className="shadow-none rounded-2xl border-meet-divider">
+            <CardContent className="p-4 flex items-center gap-3 min-w-0">
+              <div className={`h-10 w-10 shrink-0 rounded-full flex items-center justify-center ${s.cls}`} aria-hidden>
                 <s.icon className="h-5 w-5" />
               </div>
-              <div>
-                <p className="text-2xl font-bold text-slate-900 leading-none">{s.value}</p>
-                <p className="text-xs text-slate-500 mt-1">{s.label}</p>
+              <div className="min-w-0">
+                <p className="text-2xl font-medium text-meet-ink leading-none">{s.value}</p>
+                <p className="text-xs text-meet-mutedtext mt-1 truncate">{s.label}</p>
               </div>
             </CardContent>
           </Card>
@@ -329,64 +441,71 @@ const MeetingsPage: React.FC = () => {
       </div>
 
       {/* Quick Actions */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <Button
+          type="button"
           variant="outline"
           onClick={handleStartInstantMeeting}
-          className="h-24 flex-col gap-2"
+          className="h-auto min-h-24 py-4 flex-col gap-1.5 rounded-2xl border-meet-divider"
         >
-          <Video className="h-8 w-8 text-blue-600" />
-          <span className="font-medium">Start Instant</span>
-          <span className="text-xs text-slate-500">Start a meeting now</span>
+          <Video className="h-7 w-7 text-meet-blue" aria-hidden />
+          <span className="font-medium text-meet-ink">Start instant</span>
+          <span className="text-xs text-meet-mutedtext">Start a meeting now</span>
         </Button>
         <Button
+          type="button"
           variant="outline"
           onClick={handleScheduleMeeting}
-          className="h-24 flex-col gap-2"
+          className="h-auto min-h-24 py-4 flex-col gap-1.5 rounded-2xl border-meet-divider"
         >
-          <Calendar className="h-8 w-8 text-green-600" />
-          <span className="font-medium">Schedule</span>
-          <span className="text-xs text-slate-500">Plan for later</span>
+          <Calendar className="h-7 w-7 text-meet-green" aria-hidden />
+          <span className="font-medium text-meet-ink">Schedule</span>
+          <span className="text-xs text-meet-mutedtext">Plan for later</span>
         </Button>
         <Button
+          type="button"
           variant="outline"
           onClick={() => setShowJoinDialog(true)}
-          className="h-24 flex-col gap-2"
+          className="h-auto min-h-24 py-4 flex-col gap-1.5 rounded-2xl border-meet-divider"
         >
-          <ExternalLink className="h-8 w-8 text-purple-600" />
-          <span className="font-medium">Join Meeting</span>
-          <span className="text-xs text-slate-500">Enter meeting code</span>
+          <ExternalLink className="h-7 w-7 text-meet-blue" aria-hidden />
+          <span className="font-medium text-meet-ink">Join meeting</span>
+          <span className="text-xs text-meet-mutedtext">Enter meeting code</span>
         </Button>
         <Button
+          type="button"
           variant={scopeFilter === 'created' ? 'default' : 'outline'}
-          className="h-24 flex-col gap-2"
+          className={`h-auto min-h-24 py-4 flex-col gap-1.5 rounded-2xl ${scopeFilter === 'created' ? 'bg-meet-blue hover:bg-meet-blue-hover' : 'border-meet-divider'}`}
           onClick={() => { setScopeFilter(prev => (prev === 'created' ? 'related' : 'created')); setActiveTab('all'); }}
+          aria-pressed={scopeFilter === 'created'}
         >
-          <Users className="h-8 w-8 text-orange-600" />
-          <span className="font-medium">My Meetings</span>
-          <span className="text-xs text-slate-500">{scopeFilter === 'created' ? 'Showing only mine' : 'Created by me'}</span>
+          <Users className={`h-7 w-7 ${scopeFilter === 'created' ? 'text-white' : 'text-meet-ink'}`} aria-hidden />
+          <span className="font-medium">My meetings</span>
+          <span className={`text-xs ${scopeFilter === 'created' ? 'text-white/80' : 'text-meet-mutedtext'}`}>{scopeFilter === 'created' ? 'Showing only mine' : 'Created by me'}</span>
         </Button>
       </div>
 
       {/* Filters & Search */}
-      <Card>
+      <Card className="rounded-2xl border-meet-divider shadow-none">
         <CardContent className="p-4">
-          <div className="flex flex-col sm:flex-row gap-4">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+          <div className="flex flex-wrap gap-3">
+            <div className="relative flex-1 basis-64 min-w-[200px]">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-meet-mutedtext" aria-hidden />
               <Input
-                placeholder="Search meetings..."
+                type="search"
+                placeholder="Search meetings"
+                aria-label="Search meetings"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                className="pl-10"
+                className="pl-10 min-h-11 rounded-full border-meet-divider"
               />
             </div>
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-[180px]">
-                <SelectValue placeholder="All Status" />
+              <SelectTrigger className="w-full sm:w-[170px] shrink-0 min-h-11 rounded-full border-meet-divider" aria-label="Filter by status">
+                <SelectValue placeholder="All status" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Status</SelectItem>
+                <SelectItem value="all">All status</SelectItem>
                 <SelectItem value="scheduled">Scheduled</SelectItem>
                 <SelectItem value="waiting">Waiting</SelectItem>
                 <SelectItem value="live">Live</SelectItem>
@@ -395,29 +514,29 @@ const MeetingsPage: React.FC = () => {
               </SelectContent>
             </Select>
             <Select value={typeFilter} onValueChange={setTypeFilter}>
-              <SelectTrigger className="w-[180px]">
-                <SelectValue placeholder="All Types" />
+              <SelectTrigger className="w-full sm:w-[160px] shrink-0 min-h-11 rounded-full border-meet-divider" aria-label="Filter by type">
+                <SelectValue placeholder="All types" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Types</SelectItem>
+                <SelectItem value="all">All types</SelectItem>
                 <SelectItem value="instant">Instant</SelectItem>
                 <SelectItem value="scheduled">Scheduled</SelectItem>
                 <SelectItem value="personal">Personal</SelectItem>
               </SelectContent>
             </Select>
             <Select value={scopeFilter} onValueChange={(v) => setScopeFilter(v as typeof scopeFilter)}>
-              <SelectTrigger className="w-[170px]">
-                <SelectValue placeholder="All Related" />
+              <SelectTrigger className="w-full sm:w-[170px] shrink-0 min-h-11 rounded-full border-meet-divider" aria-label="Filter by relation">
+                <SelectValue placeholder="All related" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="related">All Related</SelectItem>
-                <SelectItem value="created">Created by Me</SelectItem>
-                <SelectItem value="invited">Invited to Me</SelectItem>
-                <SelectItem value="joined">I've Joined</SelectItem>
+                <SelectItem value="related">All related</SelectItem>
+                <SelectItem value="created">Created by me</SelectItem>
+                <SelectItem value="invited">Invited to me</SelectItem>
+                <SelectItem value="joined">I've joined</SelectItem>
               </SelectContent>
             </Select>
-            <Button variant="outline" onClick={fetchMeetings} disabled={loading}>
-              <Loader2 className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
+            <Button type="button" variant="outline" className="min-h-11 rounded-full px-4 border-meet-divider shrink-0" onClick={fetchMeetings} disabled={loading}>
+              <Loader2 className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`} aria-hidden />
               Refresh
             </Button>
           </div>
@@ -425,12 +544,12 @@ const MeetingsPage: React.FC = () => {
       </Card>
 
       {/* Tabs */}
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as typeof activeTab)} className="w-full">
-        <TabsList className="grid w-full grid-cols-4">
-          <TabsTrigger value="upcoming">Upcoming</TabsTrigger>
-          <TabsTrigger value="ongoing">Ongoing</TabsTrigger>
-          <TabsTrigger value="previous">Previous</TabsTrigger>
-          <TabsTrigger value="all">All</TabsTrigger>
+      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as typeof activeTab)} className="w-full min-w-0">
+        <TabsList className="inline-flex w-full max-w-full overflow-x-auto justify-start h-auto p-1 rounded-full bg-meet-lightbg border border-meet-divider">
+          <TabsTrigger value="upcoming" className="flex-1 min-w-[104px] whitespace-nowrap min-h-10 rounded-full">Upcoming</TabsTrigger>
+          <TabsTrigger value="ongoing" className="flex-1 min-w-[104px] whitespace-nowrap min-h-10 rounded-full">Ongoing</TabsTrigger>
+          <TabsTrigger value="previous" className="flex-1 min-w-[104px] whitespace-nowrap min-h-10 rounded-full">Previous</TabsTrigger>
+          <TabsTrigger value="all" className="flex-1 min-w-[104px] whitespace-nowrap min-h-10 rounded-full">All</TabsTrigger>
         </TabsList>
 
         <TabsContent value="upcoming" className="mt-4">
@@ -457,9 +576,9 @@ const MeetingsPage: React.FC = () => {
                     setShowDetailDialog(true);
                   }}
                   onEdit={() => handleEditMeeting(meeting)}
-                  onDelete={() => handleDeleteMeeting(meeting)}
+                  onDelete={() => requestDeleteMeeting(meeting)}
                   onStart={() => handleStartMeeting(meeting)}
-                  onEnd={() => handleEndMeeting(meeting)}
+                  onEnd={() => requestEndMeeting(meeting)}
                   onShare={() => handleShareMeeting(meeting)}
                 />
               ))}
@@ -488,9 +607,9 @@ const MeetingsPage: React.FC = () => {
                     setShowDetailDialog(true);
                   }}
                   onEdit={() => handleEditMeeting(meeting)}
-                  onDelete={() => handleDeleteMeeting(meeting)}
+                  onDelete={() => requestDeleteMeeting(meeting)}
                   onStart={() => handleStartMeeting(meeting)}
-                  onEnd={() => handleEndMeeting(meeting)}
+                  onEnd={() => requestEndMeeting(meeting)}
                   onShare={() => handleShareMeeting(meeting)}
                 />
               ))}
@@ -519,9 +638,9 @@ const MeetingsPage: React.FC = () => {
                     setShowDetailDialog(true);
                   }}
                   onEdit={() => handleEditMeeting(meeting)}
-                  onDelete={() => handleDeleteMeeting(meeting)}
+                  onDelete={() => requestDeleteMeeting(meeting)}
                   onStart={() => handleStartMeeting(meeting)}
-                  onEnd={() => handleEndMeeting(meeting)}
+                  onEnd={() => requestEndMeeting(meeting)}
                   onShare={() => handleShareMeeting(meeting)}
                 />
               ))}
@@ -560,40 +679,51 @@ const MeetingsPage: React.FC = () => {
                       setShowDetailDialog(true);
                     }}
                     onEdit={() => handleEditMeeting(meeting)}
-                    onDelete={() => handleDeleteMeeting(meeting)}
+                    onDelete={() => requestDeleteMeeting(meeting)}
                     onStart={() => handleStartMeeting(meeting)}
-                    onEnd={() => handleEndMeeting(meeting)}
+                    onEnd={() => requestEndMeeting(meeting)}
                   onShare={() => handleShareMeeting(meeting)}
                   />
                 ))}
               </div>
-              {pagination.pages > 1 && (
-                <div className="flex justify-center gap-2 mt-4">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setPagination(p => ({ ...p, page: p.page - 1 }))}
-                    disabled={pagination.page === 1}
-                  >
-                    Previous
-                  </Button>
-                  <span className="flex items-center px-4 text-slate-600">
-                    Page {pagination.page} of {pagination.pages}
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setPagination(p => ({ ...p, page: p.page + 1 }))}
-                    disabled={pagination.page === pagination.pages}
-                  >
-                    Next
-                  </Button>
-                </div>
-              )}
+              {/* Pagination rendered once below the Tabs (all tabs paginate). */}
             </>
           )}
         </TabsContent>
       </Tabs>
+
+      {paginationControls}
+
+      {/* Delete / end confirmation */}
+      <AlertDialog open={!!confirmMeeting} onOpenChange={(open) => { if (!open) setConfirmMeeting(null); }}>
+        <AlertDialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-md rounded-[24px]">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {confirmAction === 'delete' ? 'Delete this meeting?' : 'End this meeting for everyone?'}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmAction === 'delete'
+                ? `"${confirmMeeting?.title}" will be cancelled and removed from your upcoming meetings.`
+                : `"${confirmMeeting?.title}" will end for all participants.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="flex-col-reverse sm:flex-row gap-2">
+            <AlertDialogCancel className="min-h-11 rounded-full px-5">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="min-h-11 rounded-full px-5 bg-meet-red hover:bg-meet-red text-white"
+              onClick={() => {
+                const m = confirmMeeting;
+                setConfirmMeeting(null);
+                if (!m) return;
+                if (confirmAction === 'delete') void handleDeleteMeeting(m);
+                else void handleEndMeeting(m);
+              }}
+            >
+              {confirmAction === 'delete' ? 'Delete meeting' : 'End meeting'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <MeetingCreateDialog
         isOpen={showCreateDialog}
@@ -612,7 +742,7 @@ const MeetingsPage: React.FC = () => {
         onClose={() => setShowDetailDialog(false)}
         meeting={selectedMeeting}
         onEdit={selectedMeeting ? () => handleEditMeeting(selectedMeeting) : undefined}
-        onDelete={selectedMeeting ? () => handleDeleteMeeting(selectedMeeting) : undefined}
+        onDelete={selectedMeeting ? () => requestDeleteMeeting(selectedMeeting) : undefined}
         onJoin={selectedMeeting ? () => handleJoinMeeting(selectedMeeting) : undefined}
         onCopyLink={selectedMeeting ? () => handleCopyLink(selectedMeeting.joinUrl) : undefined}
       />
@@ -639,85 +769,85 @@ const MeetingCard: React.FC<MeetingCardProps> = ({ meeting, onJoin, onCopyLink, 
   const canJoin = ['live', 'waiting', 'scheduled'].includes(meeting.status);
 
   return (
-    <Card className="hover:shadow-md transition-shadow">
+    <Card className="hover:shadow-md transition-shadow rounded-2xl border-meet-divider">
       <CardContent className="p-4">
         <div className="flex flex-col sm:flex-row sm:items-center gap-4">
           {/* Meeting Info */}
           <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-3 flex-wrap">
-              <div className="flex items-center gap-2 bg-blue-50 text-blue-600 rounded-lg px-3 py-1">
+            <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+              <div className="flex items-center gap-1.5 bg-meet-blue/10 text-meet-blue rounded-full px-2.5 py-1 shrink-0">
                 {type.icon}
-                <span className="text-sm font-medium">{type.label}</span>
+                <span className="text-xs font-medium">{type.label}</span>
               </div>
-              <h3 className="text-lg font-semibold text-slate-900 truncate">{meeting.title}</h3>
-              <Badge variant={status.variant} className="gap-1">
+              <h3 className="text-base sm:text-lg font-medium text-meet-ink truncate min-w-0 flex-1" title={meeting.title}>{meeting.title}</h3>
+              <Badge variant={status.variant} className="gap-1 shrink-0">
                 {status.icon}
                 {status.label}
               </Badge>
               {meeting.isHost && (
-                <Badge variant="secondary" className="gap-1">
+                <Badge variant="secondary" className="gap-1 shrink-0">
                   <Users className="h-3 w-3" />
                   Host
                 </Badge>
               )}
               {meeting.isCohost && !meeting.isHost && (
-                <Badge variant="outline" className="gap-1">
+                <Badge variant="outline" className="gap-1 shrink-0">
                   <Users className="h-3 w-3" />
                   Co-host
                 </Badge>
               )}
             </div>
 
-            <div className="mt-2 flex flex-wrap gap-4 text-sm text-slate-500">
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5 text-sm text-meet-mutedtext">
               {meeting.scheduledAt && (
-                <span className="flex items-center gap-1">
-                  <Calendar className="h-4 w-4" />
+                <span className="flex items-center gap-1.5">
+                  <Calendar className="h-4 w-4 shrink-0" aria-hidden />
                   {format(parseISO(meeting.scheduledAt), 'MMM d, yyyy')}
                 </span>
               )}
               {meeting.scheduledAt && (
-                <span className="flex items-center gap-1">
-                  <Clock className="h-4 w-4" />
+                <span className="flex items-center gap-1.5">
+                  <Clock className="h-4 w-4 shrink-0" aria-hidden />
                   {format(parseISO(meeting.scheduledAt), 'h:mm a')}
                 </span>
               )}
               {meeting.duration > 0 && (
-                <span className="flex items-center gap-1">
-                  <Clock className="h-4 w-4" />
+                <span className="flex items-center gap-1.5">
+                  <Clock className="h-4 w-4 shrink-0" aria-hidden />
                   {formatDuration(meeting.duration)}
                 </span>
               )}
-              <span className="flex items-center gap-1">
-                <Users className="h-4 w-4" />
+              <span className="flex items-center gap-1.5">
+                <Users className="h-4 w-4 shrink-0" aria-hidden />
                 {meeting.participantCount} participants
               </span>
-              <span className="flex items-center gap-1 truncate max-w-[200px]">
-                <span className="text-slate-400">Host:</span>
-                {meeting.hostName}
+              <span className="flex items-center gap-1.5 min-w-0 max-w-full">
+                <span className="text-meet-mutedtext shrink-0">Host:</span>
+                <span className="truncate">{meeting.hostName}</span>
               </span>
             </div>
 
             {meeting.description && (
-              <p className="mt-2 text-sm text-slate-500 line-clamp-2">{meeting.description}</p>
+              <p className="mt-2 text-sm text-meet-mutedtext line-clamp-2 break-words">{meeting.description}</p>
             )}
           </div>
 
           {/* Actions */}
-          <div className="flex flex-col sm:flex-row gap-2 sm:ml-4">
+          <div className="flex flex-row sm:flex-col lg:flex-row gap-2 shrink-0 sm:ml-4">
             {canJoin && (
-              <Button onClick={onJoin} className="w-full sm:w-auto">
-                <Video className="h-4 w-4 mr-2" />
-                {meeting.status === 'live' ? 'Join Now' : meeting.status === 'waiting' ? 'Join Waiting Room' : 'Join'}
+              <Button type="button" onClick={onJoin} className="min-h-11 rounded-full px-4 bg-meet-blue hover:bg-meet-blue-hover flex-1 sm:flex-none">
+                <Video className="h-4 w-4 mr-2" aria-hidden />
+                {meeting.status === 'live' ? 'Join now' : meeting.status === 'waiting' ? 'Join waiting room' : 'Join'}
               </Button>
             )}
-            <Button variant="outline" onClick={onCopyLink} className="w-full sm:w-auto">
-              <Copy className="h-4 w-4" />
-              <span className="hidden sm:inline">Copy Link</span>
+            <Button type="button" variant="outline" onClick={onCopyLink} className="min-h-11 min-w-11 rounded-full px-3 border-meet-divider" aria-label="Copy meeting link">
+              <Copy className="h-4 w-4" aria-hidden />
+              <span className="hidden lg:inline ml-2">Copy link</span>
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="Meeting actions">
-                  <MoreVertical className="h-4 w-4" />
+                <Button type="button" variant="ghost" size="icon" className="min-h-11 min-w-11 rounded-full" aria-label={`More actions for ${meeting.title}`}>
+                  <MoreVertical className="h-5 w-5" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">

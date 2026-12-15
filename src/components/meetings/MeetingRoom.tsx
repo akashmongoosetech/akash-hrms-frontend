@@ -123,8 +123,13 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   const [participants, setParticipants] = useState<Map<string, Participant>>(new Map());
   const [localParticipant, setLocalParticipant] = useState<Participant | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
-  const [participantsOpen, setParticipantsOpen] = useState(true);
+  const [participantsOpen, setParticipantsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
+  const [showEndConfirm, setShowEndConfirm] = useState(false);
+  // Local copy of meeting settings so inbound `meeting:settings:updated`
+  // broadcasts can resync the settings panel (prop itself never changes).
+  const [meetingState, setMeetingState] = useState(meeting);
   const [screenSharing, setScreenSharing] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'speaker'>('grid');
   const [meetingDuration, setMeetingDuration] = useState(0);
@@ -656,6 +661,103 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         }
         return next;
       });
+      // Keep the local role in sync so End/Leave affordances stay correct.
+      setLocalParticipant(curr => {
+        if (!curr) return curr;
+        if (curr.participantId === data.newHostId) return { ...curr, participantType: 'host' };
+        if (curr.participantId === data.previousHostId) return { ...curr, participantType: 'cohost' };
+        return curr;
+      });
+    };
+
+    const handleCohostChanged = (data: any) => {
+      const pid = data.participantId || data._id;
+      setParticipants(prev => {
+        const next = new Map(prev);
+        const p = next.get(pid);
+        if (p && p.participantType !== 'host') {
+          next.set(pid, { ...p, participantType: data.participantType });
+        }
+        return next;
+      });
+      setLocalParticipant(curr => {
+        if (curr && curr.participantId === pid && curr.participantType !== 'host') {
+          return { ...curr, participantType: data.participantType };
+        }
+        return curr;
+      });
+    };
+
+    const handleSettingsUpdated = (data: any) => {
+      if (data?.settings) {
+        setMeetingState((prev: any) => ({ ...prev, settings: data.settings }));
+      }
+    };
+
+    const handleMeetingLocked = (data: any) => {
+      setMeetingState((prev: any) => ({
+        ...prev,
+        settings: { ...(prev?.settings || {}), lockMeeting: !!data?.locked },
+      }));
+      toast({
+        title: data?.locked ? 'Meeting locked' : 'Meeting unlocked',
+        description: data?.locked ? 'New participants can no longer join.' : 'New participants can join again.',
+      });
+    };
+
+    // Targeted moderation aimed at this client (mute / camera / remove).
+    const handleModerated = (data: any) => {
+      const action = data?.action;
+      if (action === 'mute') {
+        localStreamRef.current?.getAudioTracks().forEach(t => { t.enabled = false; });
+        setLocalParticipant(curr => (curr ? { ...curr, microphoneState: false } : curr));
+        toast({ title: 'You were muted by the host' });
+      } else if (action === 'unmute') {
+        setLocalParticipant(curr => (curr ? { ...curr, microphoneState: true } : curr));
+      } else if (action === 'disable_camera') {
+        localStreamRef.current?.getVideoTracks().forEach(t => { t.enabled = false; });
+        setLocalParticipant(curr => (curr ? { ...curr, cameraState: false } : curr));
+        toast({ title: 'Your camera was turned off by the host' });
+      } else if (action === 'enable_camera') {
+        setLocalParticipant(curr => (curr ? { ...curr, cameraState: true } : curr));
+      } else if (action === 'remove') {
+        toast({ title: 'You were removed from the meeting', variant: 'destructive' });
+        // Inline teardown (finishAndNavigate is declared below this effect).
+        void (async () => {
+          try { await leaveRoom(); } catch { /* noop */ }
+          localStreamRef.current?.getTracks().forEach(t => t.stop());
+          disconnectAllMeetingSockets();
+          navigate(localStorage.getItem('token') ? '/meetings' : '/');
+        })();
+      }
+    };
+
+    // Server-side permission denials (unmute/camera/share/chat). Roll back the
+    // optimistic local toggle so the toolbar never lies about device state.
+    const handleMeetingError = (data: any) => {
+      const code = data?.code || '';
+      if (code === 'unmute_denied') {
+        localStreamRef.current?.getAudioTracks().forEach(t => { t.enabled = false; });
+        setLocalParticipant(curr => (curr ? { ...curr, microphoneState: false } : curr));
+      } else if (code === 'camera_denied') {
+        localStreamRef.current?.getVideoTracks().forEach(t => { t.enabled = false; });
+        setLocalParticipant(curr => (curr ? { ...curr, cameraState: false } : curr));
+      } else if (code === 'screen_share_denied' || code === 'screen_share_busy') {
+        setScreenSharing(false);
+      }
+      const messages: Record<string, string> = {
+        unmute_denied: 'The host has disabled unmuting for you.',
+        camera_denied: 'The host has disabled camera for you.',
+        screen_share_denied: 'Screen sharing is not allowed for you right now.',
+        screen_share_busy: 'Someone else is already sharing their screen.',
+        chat_denied: 'Chat is disabled by the host for this meeting.',
+        unauthorized: 'You do not have permission to do that.',
+      };
+      toast({
+        title: 'Not allowed',
+        description: messages[code] || data?.message || 'That action was not allowed.',
+        variant: 'destructive',
+      });
     };
 
     const handleMeetingEnded = (data: any) => {
@@ -675,6 +777,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         return next;
       });
       setLocalParticipant(curr => (curr && curr.participantId === pid ? { ...curr, raisedHand: data.raisedHand } : curr));
+      if (pid === participant._id) setRaisedHand(!!data.raisedHand);
     };
 
     const handleReactionReceived = (data: any) => {
@@ -716,6 +819,11 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     socket.on('meeting:screen-share:started', handleScreenShareStarted);
     socket.on('meeting:screen-share:stopped', handleScreenShareStopped);
     socket.on('meeting:host-changed', handleHostChanged);
+    socket.on('meeting:cohost-changed', handleCohostChanged);
+    socket.on('meeting:settings:updated', handleSettingsUpdated);
+    socket.on('meeting:locked', handleMeetingLocked);
+    socket.on('meeting:moderated', handleModerated);
+    socket.on('meeting:error', handleMeetingError);
     socket.on('meeting:ended', handleMeetingEnded);
     socket.on('meeting:participant-moderated', handleParticipantModerated);
     socket.on('meeting:participant-hand', handleParticipantHand);
@@ -735,6 +843,11 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       socket.off('meeting:screen-share:started', handleScreenShareStarted);
       socket.off('meeting:screen-share:stopped', handleScreenShareStopped);
       socket.off('meeting:host-changed', handleHostChanged);
+      socket.off('meeting:cohost-changed', handleCohostChanged);
+      socket.off('meeting:settings:updated', handleSettingsUpdated);
+      socket.off('meeting:locked', handleMeetingLocked);
+      socket.off('meeting:moderated', handleModerated);
+      socket.off('meeting:error', handleMeetingError);
       socket.off('meeting:ended', handleMeetingEnded);
       socket.off('meeting:participant-moderated', handleParticipantModerated);
       socket.off('meeting:participant-hand', handleParticipantHand);
@@ -919,7 +1032,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   }, [meeting._id, participantToken, participant, meetingSocket, finishAndNavigate]);
 
   const handleEndMeeting = useCallback(async () => {
-    if (!confirm('End meeting for everyone?')) return;
+    // Confirmation is handled by the end-meeting dialog in the toolbar.
     try {
       await API.post(`/meetings/${meeting._id}/end`, {});
     } catch (err: any) {
@@ -1052,11 +1165,16 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     }
   }, [produce, setLocalStreamEverywhere, toast]);
 
-  // Get sorted participants for display
+  // Get sorted participants for display. Entries marked disconnected are
+  // retained in the Map (reconnect churn) but excluded from tiles/counts so
+  // departed participants don't linger as ghost tiles.
   const sortedParticipants = useMemo(() => {
-    const host = Array.from(participants.values()).find(p => p.participantType === 'host');
-    const cohosts = Array.from(participants.values()).filter(p => p.participantType === 'cohost');
-    const others = Array.from(participants.values()).filter(p => p.participantType === 'participant' || p.participantType === 'guest');
+    const visible = Array.from(participants.values()).filter(
+      p => p.isLocal || p.connectionState !== 'disconnected'
+    );
+    const host = visible.find(p => p.participantType === 'host');
+    const cohosts = visible.filter(p => p.participantType === 'cohost');
+    const others = visible.filter(p => p.participantType === 'participant' || p.participantType === 'guest');
     return [
       ...(host ? [host] : []),
       ...cohosts,
@@ -1075,8 +1193,8 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   const speakerParticipant =
     (pinnedId ? participants.get(pinnedId) : undefined) ||
     (activeSpeakerId ? participants.get(activeSpeakerId) : undefined) ||
-    localParticipant ||
-    sortedParticipants[0];
+    sortedParticipants[0] ||
+    localParticipant;
 
   // Auto-focus a remote participant who starts sharing (once per share).
   const prevSharerRef = useRef<string | null>(null);
@@ -1102,63 +1220,70 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   };
 
   return (
-    <div className="h-screen w-full bg-slate-900 text-white flex flex-col overflow-hidden">
+    <div className="h-[100dvh] w-full bg-meet-bg text-white flex flex-col overflow-hidden">
       <Toaster />
 
       {/* Top Bar */}
-      <div className="h-14 bg-slate-900/80 backdrop-blur-sm border-b border-slate-800 flex items-center justify-between px-4 z-20">
-        <div className="flex items-center gap-4">
-          <Button variant="ghost" size="icon" onClick={handleLeaveMeeting} className="text-white hover:bg-slate-800">
-            <X className="h-5 w-5" />
-          </Button>
-          <div className="flex items-center gap-2">
-            <Video className="h-5 w-5 text-blue-400" />
-            <span className="font-medium truncate max-w-[300px]">{meeting.title}</span>
+      <div className="min-h-14 bg-meet-bg border-b border-meet-divider flex items-center justify-between gap-3 px-3 sm:px-4 py-2 z-20">
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <Video className="h-5 w-5 shrink-0 text-meet-blue" aria-hidden />
+            <span className="font-medium truncate" title={meeting.title}>{meeting.title}</span>
           </div>
-          <span className="px-2 py-1 bg-slate-800 rounded text-xs text-slate-400 font-mono">
+          <button
+            type="button"
+            onClick={copyMeetingLink}
+            title="Copy meeting link"
+            aria-label="Copy meeting link"
+            className="hidden sm:inline-flex shrink-0 px-2 py-1 bg-meet-elevated hover:bg-meet-tile rounded-md text-xs text-meet-subtext font-mono transition-colors"
+          >
             {meeting.meetingId}
-          </span>
+          </button>
         </div>
 
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2 px-3 py-1 bg-slate-800 rounded-full">
+        <div className="flex items-center gap-2 sm:gap-4 shrink-0">
+          <div className="flex items-center gap-2 px-3 py-1 bg-meet-elevated rounded-full" role="status" aria-label={socketConnected ? 'Connected' : 'Connection lost'}>
             {getConnectionIcon()}
-            <span className="text-xs font-mono text-slate-300">
-              {connectionState === 'connected' ? 'Connected' : connectionState}
+            <span className="hidden md:inline text-xs text-meet-subtext">
+              {socketConnected ? 'Connected' : 'Reconnecting…'}
             </span>
           </div>
-          <div className="flex items-center gap-2 px-3 py-1 bg-slate-800 rounded-full">
-            <span className="text-sm font-mono text-white">{formatDuration(meetingDuration)}</span>
+          <div className="flex items-center gap-2 px-3 py-1 bg-meet-elevated rounded-full">
+            <span className="text-sm font-mono text-white" aria-label={`Meeting duration ${formatDuration(meetingDuration)}`}>{formatDuration(meetingDuration)}</span>
           </div>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="text-white hover:bg-slate-800">
+              <Button variant="ghost" size="icon" className="text-white hover:bg-meet-elevated rounded-full min-h-11 min-w-11" aria-label="More options">
                 <MoreHorizontal className="h-5 w-5" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="bg-slate-800 border-slate-700">
-              <DropdownMenuLabel className="text-slate-300">Meeting Options</DropdownMenuLabel>
-              <DropdownMenuItem className='text-white' onClick={copyMeetingLink}>
-                <Copy className="h-4 w-4 mr-2 text-whitex" />
-                Copy Meeting Link
+            <DropdownMenuContent align="end" className="bg-meet-surface border-meet-divider min-w-[220px]">
+              <DropdownMenuLabel className="text-meet-subtext">Meeting options</DropdownMenuLabel>
+              <DropdownMenuItem className='text-white focus:bg-meet-elevated' onClick={copyMeetingLink}>
+                <Copy className="h-4 w-4 mr-2" />
+                Copy meeting link
               </DropdownMenuItem>
-              <DropdownMenuItem className='text-white'  onClick={copyMeetingLink}>
-                <Share2 className="h-4 w-4 mr-2 text-white" />
-                Invite Others (Copy Link)
+              <DropdownMenuItem className='text-white focus:bg-meet-elevated' onClick={copyMeetingLink}>
+                <Share2 className="h-4 w-4 mr-2" />
+                Invite others
               </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem className='text-white'  onClick={() => setSettingsOpen(true)}>
-                <Settings className="h-4 w-4 mr-2 text-white" />
+              <DropdownMenuSeparator className="bg-meet-divider" />
+              <DropdownMenuItem className='text-white focus:bg-meet-elevated' onClick={() => { setSettingsOpen(true); setParticipantsOpen(false); setChatOpen(false); }}>
+                <Settings className="h-4 w-4 mr-2" />
                 Settings
               </DropdownMenuItem>
-              <DropdownMenuItem className='text-white'  onClick={() => setShowDiagnostics(true)}>
-                <Activity className="h-4 w-4 mr-2 text-white" />
-                Report Technical Issue
+              <DropdownMenuItem className='text-white focus:bg-meet-elevated' onClick={toggleFullscreen}>
+                {isFullscreen ? <Minimize2 className="h-4 w-4 mr-2" /> : <Maximize2 className="h-4 w-4 mr-2" />}
+                {isFullscreen ? 'Exit full screen' : 'Full screen'}
+              </DropdownMenuItem>
+              <DropdownMenuItem className='text-white focus:bg-meet-elevated' onClick={() => setShowDiagnostics(true)}>
+                <Activity className="h-4 w-4 mr-2" />
+                Report a technical issue
               </DropdownMenuItem>
               {localParticipant?.participantType === 'host' && (
-                <DropdownMenuItem onClick={handleEndMeeting} className="text-red-400">
+                <DropdownMenuItem onClick={() => setShowEndConfirm(true)} className="text-meet-red focus:bg-meet-elevated">
                   <Phone className="h-4 w-4 mr-2" />
-                  End Meeting for All
+                  End meeting for everyone
                 </DropdownMenuItem>
               )}
             </DropdownMenuContent>
@@ -1169,7 +1294,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       {/* Main Video Area */}
       <div className="flex-1 flex overflow-hidden relative">
         {/* Video Grid */}
-        <div className={`flex-1 ${viewMode === 'speaker' ? 'flex items-center justify-center' : 'grid'}`}>
+        <div className={`flex-1 min-w-0 min-h-0 ${viewMode === 'speaker' ? 'flex items-center justify-center p-3 sm:p-4' : 'flex flex-col'}`}>
           {viewMode === 'speaker' ? (
             // Speaker view
             <>
@@ -1184,7 +1309,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                 />
               )}
               {/* Thumbnail strip at bottom */}
-              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-2 pb-4 z-10">
+              <div className="absolute bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 flex gap-2 z-10 max-w-[calc(100%-1rem)] overflow-x-auto px-1 py-1">
                 {sortedParticipants.slice(0, 6).map(p => (
                   <ParticipantVideo
                     key={p.participantId}
@@ -1197,8 +1322,9 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
               </div>
             </>
           ) : (
-            // Grid view
-            <div className={`grid gap-2 p-4 ${getGridCols(sortedParticipants.length)}`}>
+            // Grid view — margin-auto safely centers small grids in the stage
+            // and collapses to 0 (with internal scroll) when tiles overflow.
+            <div className={`grid gap-2 sm:gap-3 p-3 sm:p-4 overflow-y-auto w-full max-h-full m-auto ${getGridCols(sortedParticipants.length)}`}>
               {sortedParticipants.map(p => (
                 <ParticipantVideo
                   key={p.participantId}
@@ -1206,16 +1332,16 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                   isLarge={false}
                   isPinned={pinnedId === p.participantId}
                   onTileClick={(pid) => { setPinnedId(prev => (prev === pid ? null : pid)); setViewMode('speaker'); }}
-                  isScreenShare={p.screenShareState && (p === localParticipant || screenStreams.has(p.participantId))}
+                  isScreenShare={p.screenShareState && (p.isLocal || screenStreams.has(p.participantId))}
                   screenStream={screenStreams.get(p.participantId) || p.screenStream}
                 />
               ))}
             </div>
           )}
 
-          {/* Screen Share Overlay */}
+          {/* Screen Share Overlay (local sharer preview) */}
           {screenSharing && localParticipant?.screenStream && (
-            <div className="absolute inset-0 z-10 flex items-center justify-center bg-slate-950">
+            <div className="absolute inset-0 z-10 flex items-center justify-center bg-black">
               <video
                 ref={(el) => {
                   screenVideoRef.current = el;
@@ -1224,52 +1350,67 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                 autoPlay
                 playsInline
                 muted
-                className="max-w-full max-h-full"
+                className="max-w-full max-h-full object-contain"
               />
+              <div className="absolute top-3 left-3 z-20 inline-flex items-center gap-2 rounded-full bg-meet-elevated/90 px-3 py-1.5 text-sm text-white">
+                <Monitor className="h-4 w-4 text-meet-green" aria-hidden />
+                You are presenting
+              </div>
               <Button
                 variant="destructive"
-                className="absolute bottom-8 left-1/2 -translate-x-1/2 z-20"
+                className="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 rounded-full min-h-11 px-5"
                 onClick={handleScreenShare}
               >
                 <MonitorX className="h-5 w-5 mr-2" />
-                Stop Sharing
+                Stop sharing
               </Button>
             </div>
           )}
         </div>
 
-        {/* Side Panels — overlay drawer on small screens, docked on md+ */}
-        <div className={`absolute md:relative inset-y-0 right-0 z-30 w-80 max-w-[88vw] lg:w-96 border-l border-slate-800 flex-col bg-slate-950 shadow-2xl md:shadow-none ${participantsOpen || chatOpen || settingsOpen ? 'flex' : 'hidden md:flex'}`}>
+        {/* Side Panels — overlay sheet below md, docked + collapsible on md+.
+            Panels stay mounted (hidden) so chat drafts/scroll survive tab switches. */}
+        <div
+          className={`absolute md:relative inset-y-0 right-0 z-30 border-l border-meet-divider flex-col bg-meet-surface shadow-2xl md:shadow-none w-[min(88vw,360px)] lg:w-[380px] ${participantsOpen || chatOpen || settingsOpen ? 'flex' : 'hidden'}`}
+          role="complementary"
+          aria-label="Meeting panel"
+        >
           {/* Panel Tabs */}
-          <div className="flex border-b border-slate-800 bg-slate-900/50">
+          <div className="flex border-b border-meet-divider bg-meet-bg/60" role="tablist" aria-label="Meeting panels">
             <Button
               variant={participantsOpen ? 'default' : 'ghost'}
-              className="flex-1 py-2 px-3 text-sm h-auto"
-              onClick={() => { setParticipantsOpen(true); setChatOpen(false); setSettingsOpen(false); }}
+              className="flex-1 min-h-11 py-2 px-2 text-sm h-auto rounded-none"
+              role="tab"
+              aria-selected={participantsOpen}
+              onClick={() => { setParticipantsOpen(v => !v); setChatOpen(false); setSettingsOpen(false); }}
             >
-              <Users className="h-4 w-4 mr-1" />
-              Participants ({sortedParticipants.length})
+              <Users className="h-4 w-4 mr-1 shrink-0" />
+              <span className="truncate">People ({sortedParticipants.length})</span>
             </Button>
             <Button
               variant={chatOpen ? 'default' : 'ghost'}
-              className="flex-1 py-2 px-3 text-sm h-auto"
-              onClick={() => { setChatOpen(true); setParticipantsOpen(false); setSettingsOpen(false); }}
+              className="flex-1 min-h-11 py-2 px-2 text-sm h-auto rounded-none"
+              role="tab"
+              aria-selected={chatOpen}
+              onClick={() => { setChatOpen(v => !v); setParticipantsOpen(false); setSettingsOpen(false); }}
             >
-              <MessageSquare className="h-4 w-4 mr-1" />
+              <MessageSquare className="h-4 w-4 mr-1 shrink-0" />
               Chat
             </Button>
             <Button
               variant={settingsOpen ? 'default' : 'ghost'}
-              className="flex-1 py-2 px-3 text-sm h-auto"
-              onClick={() => { setSettingsOpen(true); setChatOpen(false); setParticipantsOpen(false); }}
+              className="flex-1 min-h-11 py-2 px-2 text-sm h-auto rounded-none"
+              role="tab"
+              aria-selected={settingsOpen}
+              onClick={() => { setSettingsOpen(v => !v); setChatOpen(false); setParticipantsOpen(false); }}
             >
-              <Settings className="h-4 w-4 mr-1" />
+              <Settings className="h-4 w-4 mr-1 shrink-0" />
               Settings
             </Button>
             <Button
               variant="ghost"
               size="icon"
-              className="md:hidden shrink-0"
+              className="shrink-0 min-h-11 min-w-11 rounded-none text-meet-subtext hover:text-white"
               onClick={() => { setParticipantsOpen(false); setChatOpen(false); setSettingsOpen(false); }}
               aria-label="Close panel"
             >
@@ -1277,9 +1418,9 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
             </Button>
           </div>
 
-          {/* Panel Content */}
-          <div className="flex-1 overflow-hidden">
-            {participantsOpen && (
+          {/* Panel Content — kept mounted, toggled with hidden */}
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <div className={participantsOpen ? 'h-full' : 'hidden h-full'}>
               <ParticipantsPanel
                 participants={sortedParticipants}
                 waitingParticipants={waitingParticipants}
@@ -1294,8 +1435,8 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                 onMuteAll={handleMuteAll}
                 joinUrl={meeting.joinUrl || `${window.location.origin}/meeting/join/${meeting.meetingId}`}
               />
-            )}
-            {chatOpen && (
+            </div>
+            <div className={chatOpen ? 'h-full' : 'hidden h-full'}>
               <ChatPanel
                 meetingId={meeting._id}
                 participantToken={participantToken}
@@ -1303,18 +1444,18 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                 participantName={localParticipant?.displayName}
                 participantType={localParticipant?.participantType}
                 socket={meetingSocket}
-                allowChat={meeting.settings?.allowChat !== false}
+                allowChat={meetingState.settings?.allowChat !== false}
               />
-            )}
-            {settingsOpen && (
+            </div>
+            <div className={settingsOpen ? 'h-full overflow-y-auto' : 'hidden h-full'}>
               <SettingsPanel
-                meeting={meeting}
+                meeting={meetingState}
                 localParticipant={localParticipant}
                 isHost={localParticipant?.participantType === 'host'}
                 onSettingsChange={handleSettingsChange}
                 onDevicesChange={handleDeviceRestart}
               />
-            )}
+            </div>
           </div>
         </div>
       </div>
@@ -1326,65 +1467,76 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         </div>
       )}
 
-      {/* Bottom Control Bar */}
-      <div className="relative min-h-16 bg-slate-900/90 backdrop-blur-sm border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 z-20">
-        <div className="flex items-center gap-2">
+      {/* Bottom Control Bar — Meet-style: single row, 48px circles, safe-area aware */}
+      <div className="relative bg-meet-bg border-t border-meet-divider z-20 px-2 sm:px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+        <div className="flex items-center justify-start min-[400px]:justify-center sm:justify-start gap-1.5 sm:gap-2 overflow-x-auto min-w-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden py-0.5">
           <Button
-            variant={localParticipant?.microphoneState ? 'default' : 'destructive'}
+            variant={localParticipant?.microphoneState ? 'ghost' : 'destructive'}
             size="icon"
-            className="h-10 w-10"
+            className={`h-11 w-11 sm:h-12 sm:w-12 shrink-0 rounded-full ${localParticipant?.microphoneState ? 'bg-meet-elevated text-white hover:bg-meet-tile' : ''}`}
             onClick={toggleAudio}
-            aria-label={localParticipant?.microphoneState ? 'Mute' : 'Unmute'}
+            aria-label={localParticipant?.microphoneState ? 'Mute microphone' : 'Unmute microphone'}
+            aria-pressed={!!localParticipant?.microphoneState}
+            title={localParticipant?.microphoneState ? 'Mute' : 'Unmute'}
           >
             {localParticipant?.microphoneState ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}
           </Button>
           <Button
-            variant={localParticipant?.cameraState ? 'default' : 'destructive'}
+            variant={localParticipant?.cameraState ? 'ghost' : 'destructive'}
             size="icon"
-            className="h-10 w-10"
+            className={`h-11 w-11 sm:h-12 sm:w-12 shrink-0 rounded-full ${localParticipant?.cameraState ? 'bg-meet-elevated text-white hover:bg-meet-tile' : ''}`}
             onClick={toggleVideo}
-            aria-label={localParticipant?.cameraState ? 'Stop Video' : 'Start Video'}
+            aria-label={localParticipant?.cameraState ? 'Turn camera off' : 'Turn camera on'}
+            aria-pressed={!!localParticipant?.cameraState}
+            title={localParticipant?.cameraState ? 'Turn off camera' : 'Turn on camera'}
           >
             {localParticipant?.cameraState ? <Video className="h-5 w-5" /> : <VideoOff className="h-5 w-5" />}
           </Button>
           <Button
-            variant={screenSharing ? 'destructive' : 'default'}
+            variant={screenSharing ? 'destructive' : 'ghost'}
             size="icon"
-            className="h-10 w-10"
+            className={`h-11 w-11 sm:h-12 sm:w-12 shrink-0 rounded-full ${screenSharing ? '' : 'bg-meet-elevated text-white hover:bg-meet-tile'}`}
             onClick={handleScreenShare}
-            aria-label={screenSharing ? 'Stop Sharing' : 'Share Screen'}
+            aria-label={screenSharing ? 'Stop sharing screen' : 'Share screen'}
+            aria-pressed={screenSharing}
+            title={screenSharing ? 'Stop sharing' : 'Share screen'}
           >
             {screenSharing ? <MonitorX className="h-5 w-5" /> : <Monitor className="h-5 w-5" />}
           </Button>
           <Button
-            variant={raisedHand ? 'default' : 'ghost'}
+            variant={raisedHand ? 'ghost' : 'ghost'}
             size="icon"
-            className="h-10 w-10"
+            className={`h-11 w-11 sm:h-12 sm:w-12 shrink-0 rounded-full ${raisedHand ? 'bg-meet-yellow text-meet-ink hover:bg-meet-yellow' : 'bg-meet-elevated text-white hover:bg-meet-tile'}`}
             onClick={toggleRaiseHand}
             aria-label={raisedHand ? 'Lower hand' : 'Raise hand'}
+            aria-pressed={raisedHand}
             title={raisedHand ? 'Lower hand' : 'Raise hand'}
           >
-            <Hand className={`h-5 w-5 ${raisedHand ? 'text-amber-300' : ''}`} />
+            <Hand className="h-5 w-5" />
           </Button>
-          <div className="relative">
+          <div className="relative shrink-0">
             <Button
-              variant={showReactionBar ? 'default' : 'ghost'}
+              variant="ghost"
               size="icon"
-              className="h-10 w-10"
+              className={`h-11 w-11 sm:h-12 sm:w-12 rounded-full ${showReactionBar ? 'bg-meet-blue text-white hover:bg-meet-blue-hover' : 'bg-meet-elevated text-white hover:bg-meet-tile'}`}
               onClick={() => setShowReactionBar(v => !v)}
               aria-label="Reactions"
+              aria-expanded={showReactionBar}
               title="Reactions"
             >
               <Smile className="h-5 w-5" />
             </Button>
             {showReactionBar && (
-              <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 flex gap-1 bg-slate-800 border border-slate-700 rounded-full px-2 py-1.5 shadow-xl z-40">
-                {['👍', '❤️', '😂', '😮', '👏', '🎉'].map(emoji => (
+              <div className="absolute bottom-full left-0 mb-2 flex gap-1 bg-meet-surface border border-meet-divider rounded-full px-2 py-1.5 shadow-xl z-40" role="menu" aria-label="Send a reaction">
+                {([['👍', 'Thumbs up'], ['❤️', 'Heart'], ['😂', 'Laugh'], ['😮', 'Surprised'], ['👏', 'Clap'], ['🎉', 'Celebrate']] as Array<[string, string]>).map(([emoji, label]) => (
                   <button
                     key={emoji}
                     type="button"
-                    className="text-xl hover:scale-125 transition-transform px-1"
+                    className="min-h-11 min-w-11 text-xl rounded-full hover:scale-110 hover:bg-meet-elevated transition flex items-center justify-center"
                     onClick={() => sendReaction(emoji)}
+                    aria-label={`React with ${label}`}
+                    title={label}
                   >
                     {emoji}
                   </button>
@@ -1392,71 +1544,83 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
               </div>
             )}
           </div>
-          <Separator className="h-6 mx-2 hidden sm:block" />
+          <Separator className="h-6 w-px mx-1 sm:mx-2 hidden sm:block bg-meet-divider shrink-0" orientation="vertical" />
           <Button
-            variant={participantsOpen ? 'default' : 'ghost'}
+            variant="ghost"
             size="icon"
-            className="h-10 w-10"
-            onClick={() => { setParticipantsOpen(true); setChatOpen(false); setSettingsOpen(false); }}
-            aria-label="Participants"
+            className={`h-11 w-11 sm:h-12 sm:w-12 shrink-0 rounded-full ${participantsOpen ? 'bg-meet-blue text-white hover:bg-meet-blue-hover' : 'bg-meet-elevated text-white hover:bg-meet-tile'}`}
+            onClick={() => { setParticipantsOpen(v => !v); setChatOpen(false); setSettingsOpen(false); }}
+            aria-label={`Participants (${sortedParticipants.length})`}
+            aria-pressed={participantsOpen}
+            title="Participants"
           >
             <Users className="h-5 w-5" />
           </Button>
           <Button
-            variant={chatOpen ? 'default' : 'ghost'}
+            variant="ghost"
             size="icon"
-            className="h-10 w-10 relative"
-            onClick={() => { setChatOpen(true); setParticipantsOpen(false); setSettingsOpen(false); }}
-            aria-label="Chat"
+            className={`h-11 w-11 sm:h-12 sm:w-12 shrink-0 rounded-full relative ${chatOpen ? 'bg-meet-blue text-white hover:bg-meet-blue-hover' : 'bg-meet-elevated text-white hover:bg-meet-tile'}`}
+            onClick={() => { setChatOpen(v => !v); setParticipantsOpen(false); setSettingsOpen(false); }}
+            aria-label={`Chat${unreadChat > 0 ? `, ${unreadChat} unread` : ''}`}
+            aria-pressed={chatOpen}
+            title="Chat"
           >
             <MessageSquare className="h-5 w-5" />
             {!chatOpen && unreadChat > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-red-500 text-white text-[11px] font-bold flex items-center justify-center">
+              <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-meet-red text-white text-[11px] font-bold flex items-center justify-center">
                 {unreadChat > 99 ? '99+' : unreadChat}
               </span>
             )}
           </Button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center justify-end sm:justify-start gap-1.5 sm:gap-2 shrink-0">
+          <div className="hidden sm:flex items-center gap-1.5 sm:gap-2">
           <Button
-            variant={viewMode === 'speaker' ? 'default' : 'ghost'}
+            variant="ghost"
             size="icon"
-            className="h-10 w-10"
+            className={`h-11 w-11 sm:h-12 sm:w-12 rounded-full ${viewMode === 'speaker' ? 'bg-meet-blue text-white hover:bg-meet-blue-hover' : 'bg-meet-elevated text-white hover:bg-meet-tile'}`}
             onClick={() => setViewMode('speaker')}
-            aria-label="Speaker View"
+            aria-label="Speaker view"
+            aria-pressed={viewMode === 'speaker'}
+            title="Speaker view"
           >
             <LayoutDashboard className="h-5 w-5" />
           </Button>
           <Button
-            variant={viewMode === 'grid' ? 'default' : 'ghost'}
+            variant="ghost"
             size="icon"
-            className="h-10 w-10"
+            className={`h-11 w-11 sm:h-12 sm:w-12 rounded-full ${viewMode === 'grid' ? 'bg-meet-blue text-white hover:bg-meet-blue-hover' : 'bg-meet-elevated text-white hover:bg-meet-tile'}`}
             onClick={() => setViewMode('grid')}
-            aria-label="Grid View"
+            aria-label="Grid view"
+            aria-pressed={viewMode === 'grid'}
+            title="Grid view"
           >
             <LayoutGrid className="h-5 w-5" />
           </Button>
+          </div>
           <Button
             variant="ghost"
             size="icon"
-            className="h-10 w-10"
+            className="h-11 w-11 sm:h-12 sm:w-12 rounded-full bg-meet-elevated text-white hover:bg-meet-tile shrink-0"
             onClick={toggleFullscreen}
             aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
             title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
           >
             {isFullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
           </Button>
-          <Separator className="h-6 mx-2 hidden sm:block" />
           <Button
-            variant={localParticipant?.participantType === 'host' ? 'destructive' : 'secondary'}
+            variant="destructive"
             size="lg"
-            className="h-10 px-6"
-            onClick={localParticipant?.participantType === 'host' ? handleEndMeeting : handleLeaveMeeting}
+            className="min-h-11 sm:h-12 px-3 sm:px-6 rounded-full bg-meet-red hover:bg-meet-red shrink-0"
+            onClick={() => (localParticipant?.participantType === 'host' ? setShowEndConfirm(true) : setShowLeaveConfirm(true))}
+            aria-label={localParticipant?.participantType === 'host' ? 'End meeting for everyone' : 'Leave meeting'}
+            title={localParticipant?.participantType === 'host' ? 'End meeting for everyone' : 'Leave meeting'}
           >
             <Phone className="h-5 w-5 sm:mr-2" />
-            <span className="hidden sm:inline">{localParticipant?.participantType === 'host' ? 'End Meeting' : 'Leave Meeting'}</span>
+            <span className="hidden sm:inline">{localParticipant?.participantType === 'host' ? 'End meeting' : 'Leave meeting'}</span>
           </Button>
+        </div>
         </div>
       </div>
 
@@ -1483,13 +1647,64 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
             </p>
             <Button
               size="lg"
-              onClick={() => navigate(localStorage.getItem('token') ? '/meetings' : '/')}
+              className="rounded-full min-h-11 px-6 bg-meet-blue hover:bg-meet-blue-hover"
+              onClick={() => void finishAndNavigate()}
             >
-              Return to Dashboard
+              Return to dashboard
             </Button>
           </div>
         </div>
       )}
+
+      {/* Leave confirmation */}
+      <Dialog open={showLeaveConfirm} onOpenChange={setShowLeaveConfirm}>
+        <DialogContent className="max-w-md bg-meet-surface border-meet-divider text-white">
+          <DialogHeader>
+            <DialogTitle>Leave meeting?</DialogTitle>
+            <DialogDescription className="text-meet-subtext">
+              You can rejoin this meeting while it is still running.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex flex-col-reverse sm:flex-row gap-2">
+            <Button variant="ghost" className="min-h-11 rounded-full text-white hover:bg-meet-elevated" onClick={() => setShowLeaveConfirm(false)}>
+              Stay
+            </Button>
+            <Button
+              variant="destructive"
+              className="min-h-11 rounded-full bg-meet-red hover:bg-meet-red"
+              onClick={() => { setShowLeaveConfirm(false); void handleLeaveMeeting(); }}
+            >
+              <Phone className="h-4 w-4 mr-2" />
+              Leave meeting
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* End-for-everyone confirmation (host only) */}
+      <Dialog open={showEndConfirm} onOpenChange={setShowEndConfirm}>
+        <DialogContent className="max-w-md bg-meet-surface border-meet-divider text-white">
+          <DialogHeader>
+            <DialogTitle>End meeting for everyone?</DialogTitle>
+            <DialogDescription className="text-meet-subtext">
+              This ends the meeting for all participants. This cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex flex-col-reverse sm:flex-row gap-2">
+            <Button variant="ghost" className="min-h-11 rounded-full text-white hover:bg-meet-elevated" onClick={() => setShowEndConfirm(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              className="min-h-11 rounded-full bg-meet-red hover:bg-meet-red"
+              onClick={() => { setShowEndConfirm(false); void handleEndMeeting(); }}
+            >
+              <Phone className="h-4 w-4 mr-2" />
+              End meeting
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Diagnostics dialog */}
       <Dialog open={showDiagnostics} onOpenChange={(open) => setShowDiagnostics(open)}>
@@ -1547,11 +1762,15 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   );
 };
 
+// Static class map (Tailwind-safe: no dynamic class construction).
+// Tiles are aspect-video; the stage scrolls when rows exceed the height.
 const getGridCols = (count: number) => {
+  if (count <= 1) return 'grid-cols-1 max-w-5xl mx-auto';
   if (count <= 2) return 'grid-cols-1 sm:grid-cols-2';
-  if (count <= 4) return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-2';
-  if (count <= 9) return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3';
-  return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4';
+  if (count <= 4) return 'grid-cols-1 min-[480px]:grid-cols-2';
+  if (count <= 9) return 'grid-cols-1 min-[480px]:grid-cols-2 lg:grid-cols-3';
+  if (count <= 16) return 'grid-cols-1 min-[480px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4';
+  return 'grid-cols-1 min-[480px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5';
 };
 
 interface ParticipantVideoProps {
@@ -1577,11 +1796,10 @@ const ParticipantVideo: React.FC<ParticipantVideoProps> = ({
   const [stream, setStream] = useState<MediaStream | null>(null);
 
   useEffect(() => {
-    if (isScreenShare && screenStream) {
-      setStream(screenStream);
-    } else if (participant.stream) {
-      setStream(participant.stream);
-    }
+    // Always mirror the *current* stream — including null after a
+    // participant leaves — so tiles never freeze on a stale frame.
+    const nextStream = (isScreenShare && screenStream) ? screenStream : (participant.stream || null);
+    setStream(prev => (prev === nextStream ? prev : nextStream));
   }, [participant.stream, screenStream, isScreenShare]);
 
   useEffect(() => {
@@ -1613,7 +1831,13 @@ const ParticipantVideo: React.FC<ParticipantVideoProps> = ({
 
   if (isThumbnail) {
     return (
-      <div className={`relative w-16 h-12 rounded-lg overflow-hidden border-2 ${isHost ? 'border-blue-500' : isCohost ? 'border-purple-500' : 'border-slate-700'} cursor-pointer hover:scale-105 transition-transform`}>
+      <div
+        className={`relative w-16 h-12 shrink-0 rounded-lg overflow-hidden border-2 ${isHost ? 'border-meet-blue' : isCohost ? 'border-meet-subtext' : 'border-meet-divider'} cursor-pointer hover:scale-105 transition-transform`}
+        onClick={() => onTileClick?.(participant.participantId)}
+        title={`${displayName} — click to focus`}
+        role="button"
+        aria-label={`Focus ${displayName}`}
+      >
         {stream ? (
           <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
         ) : (
@@ -1655,11 +1879,18 @@ const ParticipantVideo: React.FC<ParticipantVideoProps> = ({
     }
   };
 
+  const showingVideo = !!(stream && (participant.cameraState || participant.screenShareState || isScreenShare));
+  const initials = (displayName || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(n => n[0]).join('').toUpperCase() || '?';
+
   return (
     <div
-      className={`relative bg-slate-800 rounded-xl overflow-hidden flex flex-col cursor-pointer ${isLarge ? 'flex-1' : 'min-h-[160px] sm:min-h-[200px] flex-1'} ${participant.isLocal ? 'ring-2 ring-blue-500' : ''} ${isPinned ? 'ring-2 ring-amber-400' : ''}`}
+      className={`relative bg-meet-surface overflow-hidden flex flex-col cursor-pointer rounded-2xl ${isLarge ? 'flex-1 w-full h-full min-h-0' : 'aspect-video w-full'} ${participant.isLocal ? 'ring-2 ring-meet-blue' : ''} ${isPinned ? 'ring-2 ring-meet-yellow' : ''}`}
       onClick={() => onTileClick?.(participant.participantId)}
       onDoubleClick={handleDoubleClick}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onTileClick?.(participant.participantId); } }}
+      tabIndex={0}
+      role="button"
+      aria-label={`${displayName}${participant.screenShareState ? ', sharing screen' : ''}. Activate to pin.`}
       title="Click to pin • Double-click for picture-in-picture"
     >
       {stream && (
@@ -1667,59 +1898,56 @@ const ParticipantVideo: React.FC<ParticipantVideoProps> = ({
           ref={videoRef}
           autoPlay
           playsInline
-          className={participant.cameraState || participant.screenShareState || isScreenShare ? 'w-full h-full object-cover' : 'hidden'}
+          // Screen shares must never crop: contain on black. Cameras cover.
+          className={participant.cameraState || participant.screenShareState || isScreenShare
+            ? `absolute inset-0 w-full h-full ${isScreenShare || participant.screenShareState ? 'object-contain bg-black' : 'object-cover'}`
+            : 'hidden'}
           muted={participant.isLocal}
         />
       )}
-      {!(stream && (participant.cameraState || participant.screenShareState || isScreenShare)) && (
-        <div className="w-full h-full flex items-center justify-center bg-slate-900">
-          {!participant.cameraState && !participant.screenShareState ? (
-            <div className="text-center text-slate-500">
-              <Video className="h-12 w-12 mx-auto mb-2" />
-              <p>{displayName}</p>
-              <p className="text-sm">Camera off</p>
+      {!showingVideo && (
+        <div className="absolute inset-0 flex items-center justify-center bg-meet-tile/40">
+          <div className="text-center px-3">
+            <div className="h-16 w-16 sm:h-20 sm:w-20 mx-auto mb-2 rounded-full bg-meet-tile flex items-center justify-center" aria-hidden>
+              <span className="text-2xl font-medium text-white">{initials}</span>
             </div>
-          ) : (
-            <div className="text-center text-slate-500">
-              <div className="h-20 w-20 mx-auto mb-2 rounded-full bg-gradient-to-br from-blue-500 to-indigo-500 flex items-center justify-center">
-                <span className="text-2xl font-bold text-white">
-                  {displayName.split(' ').map(n => n[0]).join('').toUpperCase()}
-                </span>
-              </div>
-              <p>{displayName}</p>
-            </div>
-          )}
+            <p className="text-sm text-meet-subtext truncate max-w-[220px]">{displayName}</p>
+            {!participant.screenShareState && (
+              <p className="text-xs text-meet-subtext/80 mt-0.5">Camera off</p>
+            )}
+          </div>
         </div>
       )}
 
       {/* Overlay Info */}
-      <div className="absolute bottom-0 left-0 right-0 p-3 bg-gradient-to-t from-slate-900/90 to-transparent">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="font-medium truncate">{displayName}</span>
-            {isHost && <Badge className="bg-blue-500 text-white text-xs">Host</Badge>}
-            {isCohost && <Badge className="bg-purple-500 text-white text-xs">Co-host</Badge>}
-            {participant.participantType === 'guest' && <Badge className="bg-slate-600 text-white text-xs">Guest</Badge>}
+      <div className="absolute bottom-0 left-0 right-0 p-2.5 sm:p-3 bg-gradient-to-t from-black/80 to-transparent">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            <span className="font-medium text-sm truncate">{displayName}</span>
+            {isHost && <Badge className="bg-meet-blue text-white text-[11px] shrink-0">Host</Badge>}
+            {isCohost && <Badge className="bg-meet-tile text-white text-[11px] shrink-0">Co-host</Badge>}
+            {participant.participantType === 'guest' && <Badge className="bg-meet-tile text-white text-[11px] shrink-0">Guest</Badge>}
             {participant.raisedHand && (
-              <span className="bg-amber-500 text-white rounded-full p-1" title="Hand raised">
+              <span className="bg-meet-yellow text-meet-ink rounded-full p-1 shrink-0" title="Hand raised" aria-label="Hand raised">
                 <Hand className="h-3 w-3" />
               </span>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {(isScreenShare || participant.screenShareState) && (
+              <span className="inline-flex items-center gap-1 bg-meet-green text-white rounded-full px-2 py-1 text-[11px] font-medium" title={`${displayName} is presenting`}>
+                <Monitor className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Presenting</span>
+              </span>
+            )}
             {!participant.microphoneState && (
-              <span className="bg-red-500/90 rounded-full p-1">
-                <MicOff className="h-4 w-4 text-white" />
+              <span className="bg-meet-red rounded-full p-1.5" title="Microphone muted" aria-label="Microphone muted">
+                <MicOff className="h-3.5 w-3.5 text-white" />
               </span>
             )}
             {!participant.cameraState && !participant.screenShareState && (
-              <span className="bg-slate-700/90 rounded-full p-1">
-                <VideoOff className="h-4 w-4 text-slate-300" />
-              </span>
-            )}
-            {participant.screenShareState && (
-              <span className="bg-green-500/90 rounded-full p-1">
-                <Monitor className="h-4 w-4 text-white" />
+              <span className="bg-meet-tile rounded-full p-1.5" title="Camera off" aria-label="Camera off">
+                <VideoOff className="h-3.5 w-3.5 text-meet-subtext" />
               </span>
             )}
           </div>

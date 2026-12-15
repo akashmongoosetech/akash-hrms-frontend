@@ -76,71 +76,80 @@ export const ParticipantsPanel: React.FC<ParticipantsPanelProps> = ({
 
 
   return (
-    <div className="flex flex-col h-full bg-slate-950">
-      <div className="p-3 border-b border-slate-800 flex items-center justify-between">
+    <div className="flex flex-col h-full bg-meet-surface text-white">
+      <div className="p-3 border-b border-meet-divider flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <h3 className="font-medium text-slate-100">Participants</h3>
-          <Badge variant="outline" className="text-xs">
+          <h3 className="font-medium text-white text-base">Participants</h3>
+          <Badge variant="outline" className="text-xs border-meet-divider text-meet-subtext">
             {participants.length}
           </Badge>
         </div>
         <div className="flex items-center gap-1">
           {isHost && (
-            <Button variant="ghost" size="icon" onClick={() => onMuteAll?.()} title="Mute all participants" aria-label="Mute all participants">
+            <Button variant="ghost" size="icon" className="min-h-11 min-w-11 rounded-full text-meet-subtext hover:text-white hover:bg-meet-elevated" onClick={() => onMuteAll?.()} title="Mute all participants" aria-label="Mute all participants">
               <MicOff className="h-5 w-5" />
             </Button>
           )}
           {canModerate && (
-            <Button variant="ghost" size="icon" onClick={() => setInviteDialogOpen(true)} title="Invite others" aria-label="Invite others">
+            <Button variant="ghost" size="icon" className="min-h-11 min-w-11 rounded-full text-meet-subtext hover:text-white hover:bg-meet-elevated" onClick={() => setInviteDialogOpen(true)} title="Invite others" aria-label="Invite others">
               <UserPlus className="h-5 w-5" />
             </Button>
           )}
         </div>
       </div>
 
-      <div className="px-3 pb-3">
+      <div className="px-3 pb-3 pt-3">
         <input
           type="text"
           placeholder="Search participants..."
+          aria-label="Search participants"
           value={searchQuery}
           onChange={e => setSearchQuery(e.target.value)}
-          className="w-full px-3 py-2 bg-slate-800 border-slate-700 rounded-lg text-white placeholder-slate-500 text-sm focus:ring-2 focus:ring-blue-500"
+          className="w-full min-h-11 px-3 py-2 bg-meet-elevated border border-meet-divider rounded-full text-white placeholder-meet-subtext text-sm focus:outline-none focus:ring-2 focus:ring-meet-blue"
         />
       </div>
 
       {canModerate && waitingParticipants.length > 0 && (
         <div className="px-3 pb-2">
-          <div className="flex items-center justify-between mb-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-amber-400">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-meet-yellow" role="status">
               Waiting to join ({waitingParticipants.length})
             </p>
-            <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => onAdmitAll?.()}>
-              Admit All
+            <Button size="sm" variant="outline" className="min-h-11 px-3 text-xs border-meet-divider text-white hover:bg-meet-elevated rounded-full shrink-0" onClick={() => onAdmitAll?.()}>
+              Admit all
             </Button>
           </div>
           <div className="space-y-2">
             {waitingParticipants.map(waiter => (
-              <div key={waiter.participantId} className="flex items-center gap-2 p-2 rounded-lg bg-amber-500/10">
-                <Avatar className="h-8 w-8">
-                  <AvatarFallback className="bg-amber-500 text-white text-xs font-bold">
-                    {waiter.displayName.charAt(0).toUpperCase()}
+              <div key={waiter.participantId} className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-meet-yellow/10 border border-meet-yellow/30">
+                <Avatar className="h-9 w-9 shrink-0">
+                  <AvatarFallback className="bg-meet-tile text-white text-xs font-medium">
+                    {(waiter.displayName || '?').charAt(0).toUpperCase()}
                   </AvatarFallback>
                 </Avatar>
-                <span className="flex-1 min-w-0 truncate text-sm text-white">{waiter.displayName}</span>
-                <Button size="sm" className="h-7 px-2" onClick={() => onAdmit?.(waiter.participantId)}>
-                  <Check className="h-3.5 w-3.5 mr-1" /> Admit
+                <span className="flex-1 min-w-[7rem] truncate text-sm text-white" title={waiter.displayName}>{waiter.displayName}</span>
+                <Button size="sm" className="min-h-11 px-3 rounded-full bg-meet-blue hover:bg-meet-blue-hover" onClick={() => onAdmit?.(waiter.participantId)} aria-label={`Admit ${waiter.displayName}`}>
+                  <Check className="h-4 w-4 mr-1" /> Admit
                 </Button>
-                <Button size="sm" variant="destructive" className="h-7 px-2" onClick={() => onReject?.(waiter.participantId)}>
-                  <X className="h-3.5 w-3.5 mr-1" /> Reject
+                <Button size="sm" variant="destructive" className="min-h-11 px-3 rounded-full bg-meet-red hover:bg-meet-red" onClick={() => onReject?.(waiter.participantId)} aria-label={`Reject ${waiter.displayName}`}>
+                  <X className="h-4 w-4 mr-1" /> Reject
                 </Button>
               </div>
             ))}
           </div>
-          <Separator className="mt-3 bg-slate-800" />
+          <Separator className="mt-3 bg-meet-divider" />
         </div>
       )}
 
       <ScrollArea className="flex-1 overflow-y-auto p-3 space-y-2">
+        {filteredParticipants.length === 0 && (
+          <div className="py-10 px-4 text-center" role="status">
+            <p className="text-sm font-medium text-white">No participants found</p>
+            <p className="text-xs text-meet-subtext mt-1">
+              {searchQuery ? 'Try a different search.' : 'People in the meeting will appear here.'}
+            </p>
+          </div>
+        )}
         {filteredParticipants.map(participant => (
           <ParticipantRow
             key={participant.participantId}
@@ -182,7 +191,7 @@ const ParticipantRow: React.FC<{
   onTransferHost,
   onManageCohost,
 }) => {
-  const [showMenu, setShowMenu] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
 
   const actions = getParticipantActions(
     participant,
@@ -191,62 +200,64 @@ const ParticipantRow: React.FC<{
     isLocal ? participant.participantId : undefined,
     onModerate,
     onTransferHost,
-    onManageCohost
+    onManageCohost,
+    () => setConfirmRemove(true)
   );
   const moderationActions = actions.filter(a => !a.disabled && a.label);
 
   return (
-    <div className={`flex items-center gap-3 p-2 rounded-lg transition-colors ${isLocal ? 'bg-blue-500/10' : 'hover:bg-slate-800'}`}>
-      <Avatar className="h-10 w-10">
+    <div className={`rounded-xl transition-colors ${isLocal ? 'bg-meet-blue/15' : 'hover:bg-meet-elevated'}`}>
+    <div className="flex items-center gap-3 p-2">
+      <Avatar className="h-10 w-10 shrink-0">
         {participant.photo ? (
           <AvatarImage src={participant.photo} alt={participant.displayName} />
         ) : (
-          <AvatarFallback className="bg-blue-500 text-white font-medium">
-            {participant.displayName.charAt(0).toUpperCase()}
+          <AvatarFallback className="bg-meet-tile text-white font-medium">
+            {(participant.displayName || '?').charAt(0).toUpperCase()}
           </AvatarFallback>
         )}
       </Avatar>
 
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
-          <p className="font-medium text-white truncate">{participant.displayName}</p>
+          <p className="font-medium text-white text-sm truncate" title={participant.displayName}>{participant.displayName}</p>
           {participant.participantType === 'host' && (
-            <Crown className="h-4 w-4 text-yellow-400" />
+            <Crown className="h-4 w-4 text-meet-yellow shrink-0" aria-label="Host" />
           )}
           {participant.participantType === 'cohost' && (
-            <Shield className="h-4 w-4 text-purple-400" />
+            <Shield className="h-4 w-4 text-meet-subtext shrink-0" aria-label="Co-host" />
           )}
           {participant.participantType === 'guest' && (
-            <Badge variant="secondary" className="text-xs">Guest</Badge>
+            <Badge variant="secondary" className="text-[11px] bg-meet-tile text-white shrink-0">Guest</Badge>
           )}
           {isLocal && (
-            <Badge variant="outline" className="text-xs">You</Badge>
+            <Badge variant="outline" className="text-[11px] border-meet-divider text-meet-subtext shrink-0">You</Badge>
           )}
         </div>
-        <div className="flex items-center gap-1 text-xs text-slate-400">
-          {participant.microphoneState ? <Mic className="h-3 w-3 text-green-400" /> : <MicOff className="h-3 w-3 text-red-400" />}
-          {participant.cameraState ? <Video className="h-3 w-3 text-green-400" /> : <VideoOff className="h-3 w-3 text-red-400" />}
-          {participant.screenShareState && <Monitor className="h-3 w-3 text-blue-400" />}
-          {participant.raisedHand && <Hand className="h-3 w-3 text-amber-400" />}
+        <div className="flex items-center gap-2 text-xs text-meet-subtext mt-0.5" aria-label={`Microphone ${participant.microphoneState ? 'on' : 'muted'}, camera ${participant.cameraState ? 'on' : 'off'}${participant.screenShareState ? ', presenting' : ''}${participant.raisedHand ? ', hand raised' : ''}`}>
+          {participant.microphoneState ? <Mic className="h-3.5 w-3.5 text-meet-green" /> : <MicOff className="h-3.5 w-3.5 text-meet-red" />}
+          {participant.cameraState ? <Video className="h-3.5 w-3.5 text-meet-green" /> : <VideoOff className="h-3.5 w-3.5 text-meet-subtext" />}
+          {participant.screenShareState && <Monitor className="h-3.5 w-3.5 text-meet-blue" />}
+          {participant.raisedHand && <span className="inline-flex items-center gap-1 text-meet-yellow"><Hand className="h-3.5 w-3.5" /> Hand raised</span>}
         </div>
       </div>
 
       {canModerate && moderationActions.length > 0 && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-400 hover:text-white">
-              <MoreHorizontal className="h-4 w-4" />
+            <Button variant="ghost" size="icon" className="min-h-11 min-w-11 rounded-full text-meet-subtext hover:text-white hover:bg-meet-tile shrink-0" aria-label={`More actions for ${participant.displayName}`}>
+              <MoreHorizontal className="h-5 w-5" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="bg-slate-800 border-slate-700">
-            <DropdownMenuLabel className="text-slate-300">{participant.displayName}</DropdownMenuLabel>
-            <DropdownMenuSeparator />
+          <DropdownMenuContent align="end" className="bg-meet-surface border-meet-divider min-w-[200px]">
+            <DropdownMenuLabel className="text-meet-subtext">{participant.displayName}</DropdownMenuLabel>
+            <DropdownMenuSeparator className="bg-meet-divider" />
             {moderationActions.map((action, index) => (
               <DropdownMenuItem
                 key={index}
                 onClick={action.action}
                 disabled={action.disabled}
-                className={action.variant === 'destructive' ? 'text-red-400' : ''}
+                className={action.variant === 'destructive' ? 'text-meet-red focus:bg-meet-elevated min-h-11' : 'text-white focus:bg-meet-elevated min-h-11'}
               >
                 {action.label}
               </DropdownMenuItem>
@@ -255,10 +266,24 @@ const ParticipantRow: React.FC<{
         </DropdownMenu>
       )}
     </div>
+    {confirmRemove && (
+      <div className="mx-2 mb-2 rounded-lg bg-meet-elevated border border-meet-divider p-3" role="alertdialog" aria-label={`Remove ${participant.displayName}`}>
+        <p className="text-sm text-white">Remove {participant.displayName} from the meeting?</p>
+        <div className="flex gap-2 mt-2.5">
+          <Button size="sm" variant="destructive" className="min-h-11 px-4 rounded-full bg-meet-red hover:bg-meet-red flex-1" onClick={() => { setConfirmRemove(false); onModerate(participant.participantId, 'remove'); }}>
+            Remove
+          </Button>
+          <Button size="sm" variant="ghost" className="min-h-11 px-4 rounded-full text-white hover:bg-meet-tile flex-1" onClick={() => setConfirmRemove(false)}>
+            Cancel
+          </Button>
+        </div>
+      </div>
+    )}
+    </div>
   );
 };
 
-function getParticipantActions(participant: Participant, canModerate: boolean, isHost: boolean, localParticipantId: string | undefined, onModerate: Function, onTransferHost: Function, onManageCohost: Function) {
+function getParticipantActions(participant: Participant, canModerate: boolean, isHost: boolean, localParticipantId: string | undefined, onModerate: Function, onTransferHost: Function, onManageCohost: Function, onRequestRemove?: () => void) {
   const actions: Array<{ label: string; action: () => void; disabled?: boolean; variant?: 'default' | 'destructive' }> = [];
 
   if (participant.participantId === localParticipantId) {
@@ -277,8 +302,6 @@ function getParticipantActions(participant: Participant, canModerate: boolean, i
       action: () => onModerate(participant.participantId, participant.cameraState ? 'disable_camera' : 'enable_camera'),
       disabled: participant.participantType === 'host' && !isHost,
     });
-
-    actions.push({ label: '', action: () => {}, disabled: true });
 
     if (participant.participantType === 'participant' || participant.participantType === 'guest') {
       if (isHost) {
@@ -301,14 +324,12 @@ function getParticipantActions(participant: Participant, canModerate: boolean, i
       }
     }
 
-    actions.push({ label: '', action: () => {}, disabled: true });
-
     actions.push({
-      label: 'Remove from Meeting',
+      label: 'Remove from meeting',
       action: () => {
-        if (confirm(`Remove ${participant.displayName} from the meeting?`)) {
-          onModerate(participant.participantId, 'remove');
-        }
+        // Confirmation is rendered inline in the row (see ParticipantRow).
+        if (onRequestRemove) onRequestRemove();
+        else onModerate(participant.participantId, 'remove');
       },
       variant: 'destructive',
       disabled: participant.participantType === 'host',
@@ -348,10 +369,10 @@ const InviteDialog: React.FC<{
               id="inviteLink"
               value={joinUrl || ''}
               readOnly
-              className="flex-1 font-mono text-xs"
+              className="flex-1 min-w-0 font-mono text-xs min-h-11"
             />
-            <Button type="button" onClick={handleCopy} disabled={!joinUrl}>
-              Copy Link
+            <Button type="button" className="min-h-11 rounded-full shrink-0" onClick={handleCopy} disabled={!joinUrl}>
+              Copy link
             </Button>
           </div>
         </div>

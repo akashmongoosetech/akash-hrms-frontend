@@ -58,6 +58,22 @@ module.exports = {
           'accent-foreground': 'hsl(var(--sidebar-accent-foreground))',
           border: 'hsl(var(--sidebar-border))',
           ring: 'hsl(var(--sidebar-ring))'
+        },
+        meet: {
+          bg: '#202124',
+          surface: '#292A2D',
+          elevated: '#303134',
+          tile: '#3C4043',
+          divider: '#3C4043',
+          subtext: '#9AA0A6',
+          blue: '#1A73E8',
+          'blue-hover': '#174EA6',
+          green: '#34A853',
+          yellow: '#F9AB00',
+          red: '#EA4335',
+          lightbg: '#F8F9FA',
+          ink: '#202124',
+          mutedtext: '#5F6368'
         }
       },
       borderRadius: {

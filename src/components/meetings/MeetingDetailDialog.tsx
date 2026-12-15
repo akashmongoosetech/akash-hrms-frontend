@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Copy, Calendar, Clock, Users, Video, Trash2, Edit2, ExternalLink, CheckCircle, XCircle, AlertCircle, Clock as ClockIcon } from 'lucide-react';
+import { Copy, Calendar, Clock, Users, Video, Trash2, Edit2, CheckCircle, XCircle, AlertCircle, Clock as ClockIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -99,45 +99,50 @@ export const MeetingDetailDialog: React.FC<MeetingDetailDialogProps> = ({
   };
 
   const handleCopy = async () => {
+    // Single copy + single toast (the parent's onCopyLink also copies/toasts,
+    // so it is intentionally not invoked here to avoid duplicate feedback).
     const ok = await copyText(meeting.joinUrl);
     toast({
       title: ok ? 'Copied' : 'Copy failed',
       description: ok ? 'Meeting link copied to clipboard' : 'Unable to copy the meeting link automatically',
       variant: ok ? undefined : 'destructive',
     });
-    if (ok) onCopyLink?.();
+  };
+
+  const handleCopyId = async () => {
+    const ok = await copyText(meeting.meetingId);
+    toast({
+      title: ok ? 'Copied' : 'Copy failed',
+      description: ok ? 'Meeting ID copied to clipboard' : 'Unable to copy the meeting ID automatically',
+      variant: ok ? undefined : 'destructive',
+    });
   };
 
   const canJoin = ['live', 'waiting', 'scheduled'].includes(meeting.status);
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-2xl max-h-[90dvh] overflow-y-auto rounded-[24px]">
         <DialogHeader>
-          <DialogTitle className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2 bg-blue-50 text-blue-600 rounded-lg px-3 py-1">
+          <DialogTitle>
+            <span className="flex flex-wrap items-center gap-2 sm:gap-3 pr-10">
+              <span className="flex items-center gap-1.5 bg-meet-blue/10 text-meet-blue rounded-full px-2.5 py-1 shrink-0">
                 {type.icon}
-                <span className="text-sm font-medium">{type.label}</span>
-              </div>
-              <div>
-                <h3 className="text-lg font-semibold text-slate-900">{meeting.title}</h3>
-                <Badge variant={status.variant} className="gap-1">
-                  {status.icon}
-                  {status.label}
-                </Badge>
-              </div>
-            </div>
-            <Button variant="ghost" size="icon" onClick={onClose}>
-              <X className="h-4 w-4" />
-            </Button>
+                <span className="text-xs font-medium">{type.label}</span>
+              </span>
+              <span className="text-lg font-medium text-meet-ink truncate min-w-0 flex-1" title={meeting.title}>{meeting.title}</span>
+              <Badge variant={status.variant} className="gap-1 shrink-0">
+                {status.icon}
+                {status.label}
+              </Badge>
+            </span>
           </DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-4 py-4">
+        <div className="space-y-4 py-2">
           {meeting.description && (
-            <div className="p-4 bg-slate-50 rounded-lg">
-              <p className="text-sm text-slate-600">{meeting.description}</p>
+            <div className="p-4 bg-meet-lightbg rounded-2xl">
+              <p className="text-sm text-meet-mutedtext break-words">{meeting.description}</p>
             </div>
           )}
 
@@ -150,7 +155,7 @@ export const MeetingDetailDialog: React.FC<MeetingDetailDialogProps> = ({
               value={meeting.meetingId}
               icon={Video}
               copyable
-              onCopy={async () => { await copyText(meeting.meetingId); }}
+              onCopy={() => void handleCopyId()}
             />
             <DetailItem
               label="Host"
@@ -214,54 +219,51 @@ export const MeetingDetailDialog: React.FC<MeetingDetailDialogProps> = ({
 
           {/* Join Link */}
           <div>
-            <h4 className="font-medium text-slate-900 mb-3">Join Link</h4>
+            <h4 className="font-medium text-meet-ink mb-3">Join link</h4>
             <div className="flex gap-2">
               <Input
                 value={meeting.joinUrl}
                 readOnly
-                className="flex-1 bg-slate-50 font-mono text-sm"
+                aria-label="Meeting join link"
+                className="flex-1 min-w-0 bg-meet-lightbg font-mono text-sm min-h-11"
               />
-              <Button variant="outline" onClick={handleCopy}>
-                <Copy className="h-4 w-4 mr-2" />
+              <Button type="button" variant="outline" className="min-h-11 rounded-full px-4 shrink-0 border-meet-divider" onClick={handleCopy}>
+                <Copy className="h-4 w-4 mr-2" aria-hidden />
                 Copy
               </Button>
             </div>
-            <p className="text-xs text-slate-500 mt-1">
-              Share this link with anyone to invite them to the meeting
+            <p className="text-xs text-meet-mutedtext mt-1.5">
+              Share this link with anyone to invite them to the meeting.
             </p>
           </div>
         </div>
 
-        <DialogFooter className="flex flex-col sm:flex-row gap-2 w-full">
-          {canJoin && (
-            <Button onClick={() => { onJoin?.(); onClose(); }} className="flex-1 sm:flex-none">
-              <Video className="h-4 w-4 mr-2" />
-              {meeting.status === 'live' ? 'Join Now' : meeting.status === 'waiting' ? 'Join Waiting Room' : 'Join Meeting'}
-            </Button>
-          )}
-          <Button variant="outline" onClick={handleCopy} className="flex-1 sm:flex-none">
-            <Copy className="h-4 w-4 mr-2" />
-            Copy Link
-          </Button>
-          {(meeting.isHost || meeting.isCohost) && (
-            <>
-              {onEdit && (
-                <Button variant="outline" onClick={() => { onEdit?.(); onClose(); }} className="flex-1 sm:flex-none">
-                  <Edit2 className="h-4 w-4 mr-2" />
-                  Edit
-                </Button>
-              )}
-              {onDelete && (
-                <Button variant="destructive" onClick={() => { onDelete?.(); onClose(); }} className="flex-1 sm:flex-none">
-                  <Trash2 className="h-4 w-4 mr-2" />
-                  Delete
-                </Button>
-              )}
-            </>
-          )}
-          <Button variant="ghost" onClick={onClose} className="flex-1 sm:flex-none">
+        <DialogFooter className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 w-full">
+          <Button type="button" variant="ghost" onClick={onClose} className="min-h-11 rounded-full px-5 flex-1 sm:flex-none">
             Close
           </Button>
+          {(meeting.isHost || meeting.isCohost) && onEdit && (
+            <Button type="button" variant="outline" className="min-h-11 rounded-full px-5 flex-1 sm:flex-none border-meet-divider" onClick={() => { onEdit?.(); onClose(); }}>
+              <Edit2 className="h-4 w-4 mr-2" aria-hidden />
+              Edit
+            </Button>
+          )}
+          {(meeting.isHost || meeting.isCohost) && onDelete && (
+            <Button type="button" variant="destructive" className="min-h-11 rounded-full px-5 flex-1 sm:flex-none" onClick={() => { onDelete?.(); onClose(); }}>
+              <Trash2 className="h-4 w-4 mr-2" aria-hidden />
+              Delete
+            </Button>
+          )}
+          <Button type="button" variant="outline" className="min-h-11 rounded-full px-5 flex-1 sm:flex-none border-meet-divider" onClick={handleCopy}>
+            <Copy className="h-4 w-4 mr-2" aria-hidden />
+            Copy link
+          </Button>
+          {canJoin && (
+            <Button type="button" className="min-h-11 rounded-full px-5 flex-1 sm:flex-none bg-meet-blue hover:bg-meet-blue-hover" onClick={() => { onJoin?.(); onClose(); }}>
+              <Video className="h-4 w-4 mr-2" aria-hidden />
+              {meeting.status === 'live' ? 'Join now' : meeting.status === 'waiting' ? 'Join waiting room' : 'Join meeting'}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -278,22 +280,22 @@ interface DetailItemProps {
 }
 
 const DetailItem: React.FC<DetailItemProps> = ({ label, value, icon: Icon, copyable, onCopy, avatar }) => (
-  <div className="p-3 bg-slate-50 rounded-lg">
-    <div className="flex items-center gap-2 text-slate-400 mb-1">
-      <Icon className="h-4 w-4" />
+  <div className="p-3 bg-meet-lightbg rounded-xl min-w-0">
+    <div className="flex items-center gap-2 text-meet-mutedtext mb-1">
+      <Icon className="h-4 w-4 shrink-0" aria-hidden />
       <span className="text-xs font-medium uppercase tracking-wide">{label}</span>
     </div>
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-2 min-w-0">
       {avatar && (
-        <Avatar className="h-8 w-8">
-          <AvatarImage src={avatar} alt="" />
-          <AvatarFallback>{value.charAt(0).toUpperCase()}</AvatarFallback>
+        <Avatar className="h-8 w-8 shrink-0">
+          <AvatarImage src={avatar} alt={value} />
+          <AvatarFallback className="bg-meet-tile text-white text-xs">{value.charAt(0).toUpperCase()}</AvatarFallback>
         </Avatar>
       )}
-      <span className="text-sm font-medium text-slate-900 truncate flex-1">{value}</span>
+      <span className="text-sm font-medium text-meet-ink truncate flex-1 min-w-0" title={value}>{value}</span>
       {copyable && onCopy && (
-        <Button variant="ghost" size="icon" onClick={onCopy} className="h-6 w-6">
-          <Copy className="h-3 w-3" />
+        <Button type="button" variant="ghost" size="icon" onClick={onCopy} className="min-h-11 min-w-11 rounded-full shrink-0" aria-label={`Copy ${label}`} title={`Copy ${label}`}>
+          <Copy className="h-4 w-4" />
         </Button>
       )}
     </div>

@@ -67,11 +67,17 @@ export const MeetingHistoryPage: React.FC = () => {
   const [showAttendanceDialog, setShowAttendanceDialog] = useState(false);
   const [attendanceLoading, setAttendanceLoading] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const { toast } = useToast();
 
   useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchQuery), 400);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  useEffect(() => {
     setPagination(prev => ({ ...prev, page: 1 }));
-  }, [statusFilter, dateRange]);
+  }, [statusFilter, dateRange, debouncedSearch]);
 
   const fetchMeetings = useCallback(async () => {
     setLoading(true);
@@ -81,7 +87,7 @@ export const MeetingHistoryPage: React.FC = () => {
         limit: pagination.limit.toString(),
       });
       if (statusFilter !== 'all') params.append('status', statusFilter);
-      if (searchQuery.trim()) params.append('search', searchQuery.trim());
+      if (debouncedSearch.trim()) params.append('search', debouncedSearch.trim());
       if (dateRange.from) params.append('from', dateRange.from.toISOString());
       if (dateRange.to) params.append('to', dateRange.to.toISOString());
 
@@ -98,7 +104,7 @@ export const MeetingHistoryPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [pagination.page, pagination.limit, statusFilter, dateRange, searchQuery, refreshKey, toast]);
+  }, [pagination.page, pagination.limit, statusFilter, dateRange, debouncedSearch, refreshKey, toast]);
 
   useEffect(() => {
     fetchMeetings();
@@ -158,125 +164,129 @@ export const MeetingHistoryPage: React.FC = () => {
   };
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Meeting History</h1>
-          <p className="text-slate-500 mt-1">View past meetings and attendance records</p>
+    <div className="p-4 sm:p-6 lg:p-8 space-y-5 sm:space-y-6 max-w-[1400px] mx-auto w-full">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-2xl sm:text-[28px] font-medium text-meet-ink">Meeting history</h1>
+          <p className="text-sm sm:text-base text-meet-mutedtext mt-1">View past meetings and attendance records</p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={() => setDateRange({ from: subDays(new Date(), 7), to: new Date() })}>
-            Last 7 Days
+        <div className="flex flex-wrap gap-2 shrink-0" role="group" aria-label="Date range presets">
+          <Button type="button" variant="outline" className="min-h-11 rounded-full px-4 border-meet-divider" onClick={() => setDateRange({ from: subDays(new Date(), 7), to: new Date() })}>
+            Last 7 days
           </Button>
-          <Button variant="outline" onClick={() => setDateRange({ from: subDays(new Date(), 30), to: new Date() })}>
-            Last 30 Days
+          <Button type="button" variant="outline" className="min-h-11 rounded-full px-4 border-meet-divider" onClick={() => setDateRange({ from: subDays(new Date(), 30), to: new Date() })}>
+            Last 30 days
           </Button>
-          <Button variant="outline" onClick={() => setDateRange({ from: subDays(new Date(), 90), to: new Date() })}>
-            Last 90 Days
+          <Button type="button" variant="outline" className="min-h-11 rounded-full px-4 border-meet-divider" onClick={() => setDateRange({ from: subDays(new Date(), 90), to: new Date() })}>
+            Last 90 days
           </Button>
         </div>
       </div>
 
-      <Card>
+      <Card className="rounded-2xl border-meet-divider shadow-none">
         <CardContent className="p-4">
-          <div className="flex flex-col sm:flex-row gap-4">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+          <div className="flex flex-wrap gap-3">
+            <div className="relative flex-1 basis-56 min-w-[200px]">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-meet-mutedtext" aria-hidden />
               <Input
-                placeholder="Search meetings..."
+                type="search"
+                placeholder="Search meetings"
+                aria-label="Search meetings"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                className="pl-10"
+                className="pl-10 min-h-11 rounded-full border-meet-divider"
               />
             </div>
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-[180px]">
-                <SelectValue placeholder="All Status" />
+              <SelectTrigger className="w-full sm:w-[170px] shrink-0 min-h-11 rounded-full border-meet-divider" aria-label="Filter by status">
+                <SelectValue placeholder="All status" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Status</SelectItem>
+                <SelectItem value="all">All status</SelectItem>
                 <SelectItem value="ended">Ended</SelectItem>
                 <SelectItem value="cancelled">Cancelled</SelectItem>
                 <SelectItem value="expired">Expired</SelectItem>
               </SelectContent>
             </Select>
-            <div className="flex items-center gap-2">
-              <Label className="text-sm font-medium text-slate-700">From</Label>
+            <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-none min-w-0">
+              <Label htmlFor="historyFrom" className="text-sm font-medium text-meet-mutedtext shrink-0">From</Label>
               <Input
+                id="historyFrom"
                 type="date"
                 value={dateRange.from ? format(dateRange.from, 'yyyy-MM-dd') : ''}
                 onChange={e => setDateRange(prev => ({ ...prev, from: e.target.value ? new Date(e.target.value) : undefined }))}
-                className="w-[150px]"
+                className="flex-1 min-w-[140px] sm:flex-none sm:w-[155px] min-h-11 rounded-full border-meet-divider"
               />
-              <Label className="text-sm font-medium text-slate-700">To</Label>
+              <Label htmlFor="historyTo" className="text-sm font-medium text-meet-mutedtext shrink-0">To</Label>
               <Input
+                id="historyTo"
                 type="date"
                 value={dateRange.to ? format(dateRange.to, 'yyyy-MM-dd') : ''}
                 onChange={e => setDateRange(prev => ({ ...prev, to: e.target.value ? new Date(e.target.value) : undefined }))}
-                className="w-[150px]"
+                className="flex-1 min-w-[140px] sm:flex-none sm:w-[155px] min-h-11 rounded-full border-meet-divider"
               />
             </div>
-            <Button variant="outline" onClick={() => { setPagination(p => ({ ...p, page: 1 })); setRefreshKey(k => k + 1); }}>
-              <Filter className="h-4 w-4 mr-2" />
-              Apply Filters
+            <Button type="button" variant="outline" className="min-h-11 rounded-full px-4 border-meet-divider shrink-0" onClick={() => { setPagination(p => ({ ...p, page: 1 })); setRefreshKey(k => k + 1); }}>
+              <Filter className="h-4 w-4 mr-2" aria-hidden />
+              Refresh filters
             </Button>
           </div>
         </CardContent>
       </Card>
 
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-        <Card>
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+        <Card className="rounded-2xl border-meet-divider shadow-none">
           <CardContent className="p-4">
-            <div className="flex items-center gap-4">
-              <div className="h-12 w-12 rounded-xl bg-blue-100 flex items-center justify-center">
-                <Users className="h-6 w-6 text-blue-600" />
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="h-11 w-11 shrink-0 rounded-full bg-meet-blue/10 flex items-center justify-center" aria-hidden>
+                <Users className="h-5 w-5 text-meet-blue" />
               </div>
-              <div>
-                <p className="text-sm text-slate-500">Total Meetings</p>
-                <p className="text-2xl font-bold text-slate-900">{pagination.total}</p>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm text-meet-mutedtext truncate">Total meetings</p>
+                <p className="text-xl sm:text-2xl font-medium text-meet-ink">{pagination.total}</p>
               </div>
             </div>
           </CardContent>
         </Card>
-        <Card>
+        <Card className="rounded-2xl border-meet-divider shadow-none">
           <CardContent className="p-4">
-            <div className="flex items-center gap-4">
-              <div className="h-12 w-12 rounded-xl bg-green-100 flex items-center justify-center">
-                <Clock className="h-6 w-6 text-green-600" />
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="h-11 w-11 shrink-0 rounded-full bg-meet-green/10 flex items-center justify-center" aria-hidden>
+                <Clock className="h-5 w-5 text-meet-green" />
               </div>
-              <div>
-                <p className="text-sm text-slate-500">Completed</p>
-                <p className="text-2xl font-bold text-slate-900">
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm text-meet-mutedtext truncate">Completed (this page)</p>
+                <p className="text-xl sm:text-2xl font-medium text-meet-ink">
                   {meetings.filter(m => m.status === 'ended').length}
                 </p>
               </div>
             </div>
           </CardContent>
         </Card>
-        <Card>
+        <Card className="rounded-2xl border-meet-divider shadow-none">
           <CardContent className="p-4">
-            <div className="flex items-center gap-4">
-              <div className="h-12 w-12 rounded-xl bg-purple-100 flex items-center justify-center">
-                <Clock className="h-6 w-6 text-purple-600" />
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="h-11 w-11 shrink-0 rounded-full bg-meet-tile/20 flex items-center justify-center" aria-hidden>
+                <Clock className="h-5 w-5 text-meet-ink" />
               </div>
-              <div>
-                <p className="text-sm text-slate-500">Total Duration</p>
-                <p className="text-2xl font-bold text-slate-900">
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm text-meet-mutedtext truncate">Duration (this page)</p>
+                <p className="text-xl sm:text-2xl font-medium text-meet-ink">
                   {formatDuration(meetings.reduce((sum, m) => sum + m.duration, 0))}
                 </p>
               </div>
             </div>
           </CardContent>
         </Card>
-        <Card>
+        <Card className="rounded-2xl border-meet-divider shadow-none">
           <CardContent className="p-4">
-            <div className="flex items-center gap-4">
-              <div className="h-12 w-12 rounded-xl bg-orange-100 flex items-center justify-center">
-                <Users className="h-6 w-6 text-orange-600" />
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="h-11 w-11 shrink-0 rounded-full bg-meet-yellow/15 flex items-center justify-center" aria-hidden>
+                <Users className="h-5 w-5 text-meet-ink" />
               </div>
-              <div>
-                <p className="text-sm text-slate-500">Avg Participants</p>
-                <p className="text-2xl font-bold text-slate-900">
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm text-meet-mutedtext truncate">Avg participants (this page)</p>
+                <p className="text-xl sm:text-2xl font-medium text-meet-ink">
                   {meetings.length > 0
                     ? Math.round(meetings.reduce((sum, m) => sum + m.participantCount, 0) / meetings.length)
                     : 0}
@@ -341,8 +351,8 @@ export const MeetingHistoryPage: React.FC = () => {
                           </div>
                         </TableCell>
                         <TableCell>
-                          <Badge variant="secondary" className="text-xs">
-                            {meeting.meetingType === 'instant' ? 'Instant' : 'Scheduled'}
+                          <Badge variant="secondary" className="text-xs whitespace-nowrap">
+                            {meeting.meetingType === 'instant' ? 'Instant' : meeting.meetingType === 'personal' ? 'Personal' : 'Scheduled'}
                           </Badge>
                         </TableCell>
                         <TableCell>
@@ -361,11 +371,11 @@ export const MeetingHistoryPage: React.FC = () => {
                           <Badge variant={status.variant}>{status.label}</Badge>
                         </TableCell>
                         <TableCell className="text-right">
-                          <div className="flex items-center justify-end gap-2">
-                            <Button variant="ghost" size="icon" onClick={() => fetchAttendance(meeting)}>
+                          <div className="flex items-center justify-end gap-1">
+                            <Button type="button" variant="ghost" size="icon" className="min-h-11 min-w-11 rounded-full text-meet-blue hover:bg-meet-blue/10" onClick={() => fetchAttendance(meeting)} aria-label={`View attendance for ${meeting.title}`} title="View attendance">
                               <FileText className="h-4 w-4" />
                             </Button>
-                            <Button variant="ghost" size="icon" onClick={() => exportAttendance(meeting)}>
+                            <Button type="button" variant="ghost" size="icon" className="min-h-11 min-w-11 rounded-full text-meet-blue hover:bg-meet-blue/10" onClick={() => exportAttendance(meeting)} aria-label={`Export attendance CSV for ${meeting.title}`} title="Export attendance CSV">
                               <Download className="h-4 w-4" />
                             </Button>
                           </div>
@@ -378,22 +388,26 @@ export const MeetingHistoryPage: React.FC = () => {
             </Table>
           </ScrollArea>
           {pagination.pages > 1 && (
-            <div className="flex justify-center gap-2 p-4 border-t border-slate-200">
+            <div className="flex flex-wrap justify-center items-center gap-2 p-4 border-t border-meet-divider">
               <Button
+                type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setPagination(p => ({ ...p, page: p.page - 1 }))}
+                className="min-h-11 rounded-full px-4"
+                onClick={() => setPagination(p => ({ ...p, page: Math.max(1, p.page - 1) }))}
                 disabled={pagination.page === 1}
               >
                 Previous
               </Button>
-              <span className="flex items-center px-4 text-sm text-slate-600">
+              <span className="flex items-center px-2 text-sm text-meet-mutedtext" aria-live="polite">
                 Page {pagination.page} of {pagination.pages}
               </span>
               <Button
+                type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setPagination(p => ({ ...p, page: p.page + 1 }))}
+                className="min-h-11 rounded-full px-4"
+                onClick={() => setPagination(p => ({ ...p, page: Math.min(pagination.pages, p.page + 1) }))}
                 disabled={pagination.page === pagination.pages}
               >
                 Next
@@ -404,19 +418,19 @@ export const MeetingHistoryPage: React.FC = () => {
       </Card>
 
       <Dialog open={showAttendanceDialog} onOpenChange={setShowAttendanceDialog}>
-        <DialogContent className="max-w-4xl max-h-[80vh]">
+        <DialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-4xl max-h-[90dvh] rounded-[24px]">
           <DialogHeader>
-            <DialogTitle className="flex items-center justify-between">
-              <span>Attendance Report</span>
-              <Button variant="outline" size="sm" onClick={() => exportAttendance(selectedMeeting!)} disabled={!selectedMeeting}>
-                <Download className="h-4 w-4 mr-2" />
-                Export CSV
-              </Button>
-            </DialogTitle>
+            <DialogTitle>Attendance report</DialogTitle>
             <DialogDescription>
               {selectedMeeting?.title} • {selectedMeeting?.startedAt ? format(parseISO(selectedMeeting.startedAt), 'MMM d, yyyy h:mm a') : 'Not started'}
               • {attendanceRecords.length} participants
             </DialogDescription>
+            <div className="flex justify-end pt-1">
+              <Button type="button" variant="outline" size="sm" className="min-h-11 rounded-full px-4 border-meet-divider" onClick={() => exportAttendance(selectedMeeting!)} disabled={!selectedMeeting}>
+                <Download className="h-4 w-4 mr-2" aria-hidden />
+                Export CSV
+              </Button>
+            </div>
           </DialogHeader>
           <ScrollArea className="max-h-[60vh] p-4">
             <Table>

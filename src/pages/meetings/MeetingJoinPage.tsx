@@ -4,7 +4,6 @@ import API from '../../utils/api';
 import { MeetingRoom } from '../../components/meetings/MeetingRoom';
 import { MeetingPreJoin } from '../../components/meetings/MeetingPreJoin';
 import { MeetingWaitingRoom } from '../../components/meetings/MeetingWaitingRoom';
-import { useToast } from '../../hooks/use-toast';
 import Toaster from '@/components/common/Toaster';
 import { Loader2, AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -13,7 +12,6 @@ export default function MeetingJoinPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { meetingId } = useParams<{ meetingId: string }>();
-  const { toast } = useToast();
   const routerState = (location.state || {}) as { displayName?: string; isGuest?: boolean };
 
   const [step, setStep] = useState<'validate' | 'prejoin' | 'waiting' | 'room'>('validate');
@@ -22,6 +20,9 @@ export default function MeetingJoinPage() {
   const [iceServers, setIceServers] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Join failures stay inline on the pre-join screen (preview/name preserved).
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const [joining, setJoining] = useState(false);
   const [isGuest, setIsGuest] = useState<boolean>(
     routerState.isGuest !== undefined ? routerState.isGuest : !localStorage.getItem('token')
   );
@@ -64,7 +65,8 @@ export default function MeetingJoinPage() {
   }, [meetingId]);
 
   const handleJoin = async (guestData: { name: string; isGuest: boolean; micEnabled?: boolean; cameraEnabled?: boolean; meetingPassword?: string }) => {
-    setLoading(true);
+    setJoining(true);
+    setJoinError(null);
     setError(null);
     try {
       const response = await API.post(`/meetings/${meetingId}/join`, {
@@ -92,13 +94,8 @@ export default function MeetingJoinPage() {
         setStep('room');
       }
     } catch (err: any) {
-      setLoading(false);
-      setError(err.response?.data?.message || 'Failed to join meeting');
-      toast({
-        title: 'Unable to join',
-        description: err.response?.data?.message || 'Failed to join meeting',
-        variant: 'destructive',
-      });
+      setJoining(false);
+      setJoinError(err.response?.data?.message || 'Failed to join meeting');
     }
   };
 
@@ -112,10 +109,10 @@ export default function MeetingJoinPage() {
 
   if (loading && step === 'validate') {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-100">
-        <div className="flex flex-col items-center gap-4">
-          <Loader2 className="h-12 w-12 animate-spin text-blue-600" />
-          <p className="text-slate-600">Loading meeting...</p>
+      <div className="min-h-[100dvh] flex items-center justify-center bg-meet-lightbg p-4">
+        <div className="flex flex-col items-center gap-4" role="status" aria-label="Loading meeting">
+          <Loader2 className="h-12 w-12 animate-spin text-meet-blue" aria-hidden />
+          <p className="text-meet-mutedtext">Loading meeting…</p>
         </div>
       </div>
     );
@@ -124,19 +121,19 @@ export default function MeetingJoinPage() {
   if (error && step !== 'waiting' && step !== 'room') {
     const authed = !!localStorage.getItem('token');
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-100 p-4">
-        <div className="max-w-md w-full bg-white rounded-xl shadow-lg p-8 text-center">
-          <div className="h-16 w-16 mx-auto mb-4 bg-red-100 rounded-full flex items-center justify-center">
-            <AlertCircle className="h-8 w-8 text-red-600" />
+      <div className="min-h-[100dvh] flex items-center justify-center bg-meet-lightbg p-4">
+        <div className="max-w-md w-full bg-white rounded-[24px] shadow-[0_1px_2px_rgba(60,64,67,0.3),0_8px_24px_rgba(60,64,67,0.15)] px-6 py-8 text-center">
+          <div className="h-16 w-16 mx-auto mb-4 bg-meet-red/10 rounded-full flex items-center justify-center">
+            <AlertCircle className="h-8 w-8 text-meet-red" aria-hidden />
           </div>
-          <h2 className="text-xl font-semibold text-slate-900 mb-2">Unable to Join</h2>
-          <p className="text-slate-600 mb-6">{error}</p>
-          <div className="flex justify-center gap-2">
-            <Button variant="outline" onClick={validateMeeting}>
+          <h2 className="text-xl font-medium text-meet-ink mb-2">Unable to join</h2>
+          <p className="text-meet-mutedtext mb-6 break-words" role="alert">{error}</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button type="button" variant="outline" className="min-h-11 rounded-full px-5" onClick={validateMeeting}>
               Retry
             </Button>
-            <Button onClick={() => (authed ? navigate('/meetings') : navigate('/'))}>
-              {authed ? 'Back to Meetings' : 'Go to Home'}
+            <Button type="button" className="min-h-11 rounded-full px-5 bg-meet-blue hover:bg-meet-blue-hover" onClick={() => (authed ? navigate('/meetings') : navigate('/'))}>
+              {authed ? 'Back to meetings' : 'Go to home'}
             </Button>
           </div>
         </div>
@@ -145,7 +142,7 @@ export default function MeetingJoinPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100">
+    <div className="min-h-[100dvh] bg-meet-lightbg">
       <Toaster />
       {step === 'prejoin' && meeting && (
         <MeetingPreJoin
@@ -155,6 +152,8 @@ export default function MeetingJoinPage() {
           setIsGuest={setIsGuest}
           displayName={displayName}
           setDisplayName={setDisplayName}
+          joinError={joinError}
+          joining={joining}
         />
       )}
       {step === 'waiting' && meeting && (
@@ -168,6 +167,8 @@ export default function MeetingJoinPage() {
             setParticipantData(null);
             setParticipantToken('');
             setWaitingRoom(false);
+            setJoining(false);
+            setJoinError(null);
             setStep('prejoin');
           }}
         />
