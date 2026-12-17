@@ -199,7 +199,7 @@ export default function ReportsPage() {
   };
 
   return (
-    <div className="p-6">
+    <div className="page-shell page-fade-in">
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-2xl font-bold text-gray-900">Reports</h1>
         {role && role !== 'Admin' && role !== 'SuperAdmin' && (

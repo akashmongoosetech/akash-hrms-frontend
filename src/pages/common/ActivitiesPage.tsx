@@ -267,7 +267,7 @@ export default function ActivitiesPage() {
   const activities = [...(Array.isArray(breaks) ? breaks : []), ...(Array.isArray(punches) ? punches : [])].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
 
   return (
-    <div className="p-6">
+    <div className="page-shell page-fade-in">
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-2xl font-bold text-gray-900">Activities</h1>
         <div className="flex space-x-4">

@@ -11,6 +11,8 @@ import {
   RefreshCw,
 } from "lucide-react";
 import DashboardTable from "./DashboardTable";
+import PageHeader from "../common/PageHeader";
+import StatCard from "../common/StatCard";
 import EmployeeTodos from "./EmployeeTodos";
 import DashboardTickets from "./DashboardTickets";
 import DashboardLeaves from "./DashboardLeaves";
@@ -333,69 +335,65 @@ export default function Dashboard() {
     {
       title: "Total Employees",
       value: stats.totalEmployees,
-      icon: <Users className="h-6 w-6 text-white" />,
+      icon: Users,
+      tone: "primary" as const,
       change: "+2%",
       changeType: "positive",
     },
     {
       title: "Users",
       value: realStats.totalAdmins + realStats.totalSuperAdmins,
-      icon: <Users className="h-6 w-6 text-white" />,
+      icon: Users,
+      tone: "info" as const,
       change: "",
       changeType: "neutral",
     },
     {
       title: "Holidays",
       value: stats.holidays,
-      icon: <Calendar className="h-6 w-6 text-white" />,
+      icon: Calendar,
+      tone: "warning" as const,
       change: "",
       changeType: "neutral",
     },
     {
       title: "Events",
       value: stats.events,
-      icon: <Calendar className="h-6 w-6 text-white" />,
+      icon: Calendar,
+      tone: "success" as const,
       change: "",
       changeType: "neutral",
     },
     {
       title: "Todos",
       value: todos.length,
-      icon: <BarChart3 className="h-6 w-6 text-white" />,
+      icon: BarChart3,
+      tone: "danger" as const,
       change: "",
       changeType: "neutral",
     }
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="page-shell page-fade-in">
       {/* Main Content */}
-      <main className="p-4 sm:p-6">
+      <main className="space-y-6">
         {/* Page Header */}
-        <div className="mb-8 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
-              Dashboard Overview
-            </h1>
-            <p className="mt-2 text-sm text-slate-600">
-              Monitor team performance, attendance, and key HR metrics at a glance.
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
+        <PageHeader
+          title="Dashboard Overview"
+          description="Monitor team performance, attendance, and key HR metrics at a glance."
+          eyebrow="Dashboard"
+          actions={
             <button
               onClick={handleRefreshStats}
               disabled={syncLoading}
-              className="flex items-center gap-2 rounded-xl bg-white border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 hover:border-slate-300 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+              className="flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-sm font-medium text-foreground shadow-xs transition-colors hover:border-primary/30 hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {syncLoading ? (
-                <RefreshCw className="h-4 w-4 animate-spin" />
-              ) : (
-                <RefreshCw className="h-4 w-4" />
-              )}
+              <RefreshCw className={syncLoading ? "h-4 w-4 animate-spin" : "h-4 w-4"} />
               <span>{syncLoading ? 'Refreshing...' : 'Refresh Data'}</span>
             </button>
-          </div>
-        </div>
+          }
+        />
 
         {/* Quick Stats */}
         {isAdmin && (
@@ -420,40 +418,23 @@ export default function Dashboard() {
                   ))}
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 sm:gap-6">
-                  {statCards.map((card, index) => (
-                    <div
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+                  {statCards.map((card) => (
+                    <StatCard
                       key={card.title}
-                      className="group relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-sm transition-all hover:shadow-md hover:-translate-y-1"
-                    >
-                      <div className="absolute inset-y-0 right-0 h-full w-1/3 bg-gradient-to-r from-transparent to-slate-50/50" />
-                      <div className="relative z-10 flex items-center justify-between">
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-3 mb-2">
-                            <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                              {card.title}
-                            </p>
-                            {card.change && (
-                              <span className={`px-2 py-0.5 rounded text-xs font-medium ${
-                                card.changeType === 'positive'
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : 'bg-rose-50 text-rose-700'
-                              }`}>
-                                {card.change}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-                            {card.value}
-                          </p>
-                        </div>
-                        <div
-                          className={`p-2 sm:p-3 rounded-xl flex-shrink-0 ml-3 ${getStatCardColor(index)}`}
-                        >
-                          {card.icon}
-                        </div>
-                      </div>
-                    </div>
+                      label={card.title}
+                      value={card.value}
+                      icon={card.icon}
+                      tone={card.tone}
+                      trend={
+                        card.change
+                          ? {
+                              value: card.change,
+                              direction: card.changeType === 'positive' ? 'up' : 'down',
+                            }
+                          : undefined
+                      }
+                    />
                   ))}
                 </div>
               )}

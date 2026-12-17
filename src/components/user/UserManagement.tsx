@@ -136,7 +136,7 @@ export default function UserManagement() {
   if (loading) return <div className="text-center py-8">Loading users...</div>;
 
   return (
-    <div className="p-6">
+    <div className="page-shell page-fade-in">
       <UserTable />
     </div>
   );

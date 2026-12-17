@@ -50,7 +50,7 @@ const QuizPage: React.FC = () => {
   const filterOptions = ['All Quizzes', 'Draft', 'Published', 'Archived'];
 
   return (
-    <div className="p-6 bg-gray-50 min-h-screen">
+    <div className="page-shell page-fade-in">
       {/* Header */}
       <div className="mb-6">
         <Card className="p-6">

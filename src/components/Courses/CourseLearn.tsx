@@ -103,7 +103,7 @@ export default function CourseLearn() {
   }
 
   return (
-    <div className="p-6">
+    <div className="page-shell page-fade-in">
       {/* <h1 className="text-2xl font-bold mb-6">Learn Courses</h1> */}
 
       {courses.length === 0 ? (

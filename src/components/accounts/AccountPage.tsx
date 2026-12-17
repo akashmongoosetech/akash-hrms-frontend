@@ -158,7 +158,7 @@ export default function AccountPage() {
   };
 
   return (
-    <div className="p-6">
+    <div className="page-shell page-fade-in">
       <Tabs defaultValue="invoice" className="w-full">
         <TabsList className="grid w-full grid-cols-3">
           <TabsTrigger value="invoice"><ReceiptText className="w-4 h-4" />&nbsp; Invoice</TabsTrigger>

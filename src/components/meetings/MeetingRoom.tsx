@@ -1,63 +1,24 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Mic,
-  MicOff,
-  Video,
-  VideoOff,
-  Monitor,
-  MonitorX,
-  MessageSquare,
-  Users,
-  Settings,
-  MoreHorizontal,
-  LayoutGrid,
-  LayoutDashboard,
-  Phone,
-  Volume2,
-  VolumeX,
-  SwitchCamera,
-  Copy,
-  Share2,
-  ChevronDown,
-  ChevronUp,
-  X,
-  CheckCircle,
-  AlertCircle,
-  Wifi,
-  WifiOff,
-  SignalHigh,
-  SignalMedium,
-  SignalLow,
-  SignalZero,
-  Hand,
-  Maximize2,
-  Minimize2,
-  Smile,
-  Activity,
+  Mic, MicOff, Video, VideoOff, Monitor, MonitorX, MessageSquare,
+  Users, Settings, MoreHorizontal, LayoutGrid, LayoutDashboard,
+  Phone, Volume2, VolumeX, SwitchCamera, Copy, Share2, ChevronDown,
+  ChevronUp, X, CheckCircle, AlertCircle, Wifi, WifiOff, SignalHigh,
+  SignalMedium, SignalLow, SignalZero, Hand, Maximize2, Minimize2,
+  Smile, Activity,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-  DialogTrigger,
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
+  DialogFooter, DialogTrigger,
 } from '@/components/ui/dialog';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-  DropdownMenuSeparator,
-  DropdownMenuLabel,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+  DropdownMenuSeparator, DropdownMenuLabel,
 } from '@/components/ui/dropdown-menu';
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
+  Popover, PopoverContent, PopoverTrigger,
 } from '@/components/ui/popover';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
@@ -71,17 +32,11 @@ import { useToast } from '../../hooks/use-toast';
 import Toaster from '@/components/common/Toaster';
 import API from '../../utils/api';
 import { format } from 'date-fns';
-import { useMediasoup } from '../../hooks/useMediasoup';
+import { useWebRTC } from '../../hooks/useWebRTC';
 import { ChatPanel } from './ChatPanel';
 import { ParticipantsPanel } from './ParticipantsPanel';
 import { SettingsPanel } from './SettingsPanel';
-import {
-  createMeetingSocket,
-  createMediasoupSocket,
-  getMeetingSocket,
-  getMediasoupSocket,
-  disconnectAllMeetingSockets,
-} from '../../utils/meetingSocket';
+import { createMeetingSocket, disconnectMeetingSocket } from '../../utils/meetingSocket';
 
 interface Participant {
   participantId: string;
@@ -106,7 +61,7 @@ interface MeetingRoomProps {
   meeting: any;
   participant: any;
   participantToken: string;
-  iceServers: any;
+  iceServers: RTCIceServer[];
   mediaPrefs?: { micEnabled: boolean; cameraEnabled: boolean };
 }
 
@@ -127,8 +82,6 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
   const [showEndConfirm, setShowEndConfirm] = useState(false);
-  // Local copy of meeting settings so inbound `meeting:settings:updated`
-  // broadcasts can resync the settings panel (prop itself never changes).
   const [meetingState, setMeetingState] = useState(meeting);
   const [screenSharing, setScreenSharing] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'speaker'>('grid');
@@ -145,6 +98,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   const [floatingReactions, setFloatingReactions] = useState<Array<{ id: number; emoji: string; name: string }>>([]);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [mediaDeferred, setMediaDeferred] = useState(false);
 
   useEffect(() => { chatOpenRef.current = chatOpen; }, [chatOpen]);
   useEffect(() => { if (chatOpen) setUnreadChat(0); }, [chatOpen]);
@@ -157,14 +111,11 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const screenVideoRef = useRef<HTMLVideoElement>(null);
 
-  // Create sockets once (state initializers, not refs read during render).
+  // Create meeting socket for signaling
   const [meetingSocket, setMeetingSocket] = useState<Socket>(() =>
     createMeetingSocket(meeting._id, participantToken, participant._id)
   );
 
-  // Self-healing: a meeting socket whose first handshake stalls (observed in
-  // real browsers: neither connects nor errors) is recreated with the
-  // alternate transport order until connected.
   useEffect(() => {
     let cancelled = false;
     const timer = setTimeout(() => {
@@ -173,109 +124,68 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       meetingSocket.disconnect();
       setMeetingSocket(createMeetingSocket(meeting._id, participantToken, participant._id, ['websocket', 'polling']));
     }, 8000);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
+    return () => { cancelled = true; clearTimeout(timer); };
   }, [meetingSocket, meeting._id, participantToken, participant._id]);
-  const [mediasoupSocket, setMediasoupSocket] = useState<Socket>(() =>
-    createMediasoupSocket(meeting._id, participantToken, participant._id)
-  );
-  const meetingSocketRef = useRef<Socket | null>(meetingSocket);
 
-  useEffect(() => {
-    meetingSocketRef.current = meetingSocket;
-  }, [meetingSocket]);
-
-  useEffect(() => {
-    return () => { meetingSocket.disconnect(); };
-  }, [meetingSocket]);
-
-  useEffect(() => {
-    return () => { mediasoupSocket.disconnect(); };
-  }, [mediasoupSocket]);
-
-  const [waitingParticipants, setWaitingParticipants] = useState<Participant[]>([]);
-  const producerOwnerRef = useRef<Map<string, string>>(new Map());
-  const pendingTracksRef = useRef<Map<string, MediaStreamTrack[]>>(new Map());
-  const localStreamRef = useRef<MediaStream | null>(null);
-
-  const attachTracksToParticipant = useCallback((participantId: string, tracks: MediaStreamTrack[]) => {
-    setParticipants(prev => {
-      const next = new Map(prev);
-      const existing = next.get(participantId);
-      console.info(`[attach] participant=${participantId} kind=${tracks.map(t => t.kind).join('+')} existing=${!!existing} streamTracks=${existing?.stream?.getTracks().length || 0}`);
-      if (!existing) {
-        const queued = pendingTracksRef.current.get(participantId) || [];
-        pendingTracksRef.current.set(participantId, [...queued, ...tracks]);
-        return prev;
-      }
-      const merged = new MediaStream(existing.stream ? existing.stream.getTracks() : []);
-      for (const track of [...merged.getTracks(), ...tracks]) {
-        if (!merged.getTracks().some(t => t.id === track.id)) merged.addTrack(track);
-      }
-      next.set(participantId, { ...existing, stream: merged });
-      return next;
-    });
-  }, []);
-
-  const [screenStreams, setScreenStreams] = useState<Map<string, MediaStream>>(new Map());
-
-  const stoppedScreensRef = useRef<Set<string>>(new Set());
-
-  const handleNewConsumer = useCallback((producerId: string, consumer: any, producerParticipantId?: string, _kind?: string, appData?: any) => {
-    const ownerId = producerParticipantId || producerOwnerRef.current.get(producerId);
-    if (!ownerId) return;
-    producerOwnerRef.current.set(producerId, ownerId);
-    if (appData?.kind === 'screen') {
-      // Screen producers (video + optional system audio) go to a dedicated
-      // map so the shared screen replaces (rather than mixes with) camera.
-      setScreenStreams(prev => {
+  // Initialize native WebRTC hook
+  const {
+    localStream,
+    screenStream,
+    isAudioEnabled,
+    isVideoEnabled,
+    isScreenSharing: isScreenSharingWebRTC,
+    isLocalMediaLoading,
+    localMediaError,
+    screenShareError,
+    startLocalMedia,
+    toggleAudio,
+    toggleVideo,
+    startScreenShare,
+    stopScreenShare,
+    addRemoteParticipant,
+    removeRemoteParticipant,
+    updateRemoteParticipant,
+    leave,
+    peers: remotePeers,
+    peerStates,
+  } = useWebRTC({
+    socket: meetingSocket,
+    localParticipantId: participant._id,
+    localParticipant: {
+      participantId: participant._id,
+      displayName: participant.displayName,
+      photo: participant.photo,
+      participantType: participant.participantType,
+      microphoneState: participant.microphoneState,
+      cameraState: participant.cameraState,
+      screenShareState: false,
+      connectionState: 'connected',
+      stream: null,
+      screenStream: null,
+      isLocal: true,
+    },
+    iceServers,
+    maxVideoPublishers: meetingState.settings?.maxVideoPublishers || 4,
+    onPeerStateChange: (pid, state) => {
+      setParticipants(prev => {
         const next = new Map(prev);
-        const existing = next.get(ownerId);
-        const merged = existing ? new MediaStream(existing.getTracks()) : new MediaStream();
-        if (!merged.getTracks().some(t => t.id === consumer.track.id)) merged.addTrack(consumer.track);
-        next.set(ownerId, merged);
+        const p = next.get(pid);
+        if (p) {
+          next.set(pid, { ...p, connectionState: state.connectionState as any });
+        }
         return next;
       });
-      consumer.track.addEventListener('ended', () => {
-        setScreenStreams(prev => {
-          const cur = prev.get(ownerId);
-          if (!cur || !cur.getTracks().every(t => t.readyState === 'ended')) return prev;
-          const next = new Map(prev);
-          next.delete(ownerId);
-          return next;
-        });
-      });
-      return;
-    }
-    attachTracksToParticipant(ownerId, [consumer.track]);
-  }, [attachTracksToParticipant]);
-
-  // Initialize mediasoup hook
-  const {
-    device,
-    producerTransport,
-    consumerTransports,
-    producers,
-    consumers,
-    joinRoom,
-    leaveRoom,
-    produce,
-    consume,
-    closeProducer,
-    toggleProducer,
-    getDevice,
-    isProducerTransportReady,
-    connectionState,
-  } = useMediasoup({
-    meetingId: meeting._id,
-    participantToken,
-    participantId: participant._id,
-    iceServers,
-    socket: mediasoupSocket,
-    onConsumer: handleNewConsumer,
+    },
+    onError: (pid, error) => {
+      console.error(`[WebRTC] Error with ${pid}:`, error);
+      toast({ title: 'Media error', description: error, variant: 'destructive' });
+    },
   });
+
+  // Sync screenSharing state from WebRTC hook
+  useEffect(() => {
+    setScreenSharing(isScreenSharingWebRTC);
+  }, [isScreenSharingWebRTC]);
 
   // Initialize local participant
   useEffect(() => {
@@ -292,29 +202,15 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       connectionState: 'connected',
       settings: participant.settings,
       isLocal: true,
+      stream: localStream || undefined,
+      screenStream: screenStream || undefined,
     };
     setLocalParticipant(local);
     setParticipants(prev => new Map(prev).set(participant._id, local));
-  }, [participant]);
+  }, [participant, localStream, screenStream]);
 
-  const setLocalStreamEverywhere = useCallback((stream: MediaStream | undefined) => {
-    localStreamRef.current = stream || null;
-    setLocalParticipant(prev => (prev ? { ...prev, stream } : prev));
-    setParticipants(prev => {
-      const next = new Map(prev);
-      const local = next.get(participant._id);
-      if (local) next.set(participant._id, { ...local, stream });
-      return next;
-    });
-  }, [participant._id]);
-
-  // Seed participant + waiting lists from REST on mount. Socket events are
-  // the live channel, but a host who enters the room AFTER someone started
-  // waiting would otherwise never see them (the socket event already fired).
+  // Seed participant + waiting lists from REST on mount
   const fetchParticipantsFromApi = useCallback(async () => {
-    // Guests have no HRMS JWT: this endpoint would 401, and the global API
-    // interceptor treats 401 as session expiry (redirect to /login). Guests
-    // rely on socket-seeded participant lists instead.
     if (!localStorage.getItem('token')) return;
     try {
       const res = await API.get(`/meetings/${meeting._id}/participants`);
@@ -343,122 +239,36 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
 
   useEffect(() => {
     fetchParticipantsFromApi();
-    // Host/co-host reconciliation: if a realtime event is ever missed
-    // (transport stall, tab sleep), the waiting list converges from REST
-    // within seconds instead of stranding join requests indefinitely.
     if (participant.participantType === 'host' || participant.participantType === 'cohost') {
       const timer = setInterval(fetchParticipantsFromApi, 5000);
       return () => clearInterval(timer);
     }
   }, [fetchParticipantsFromApi, participant.participantType]);
 
-  // Join the media room, then publish local mic/camera (respecting the
-  // pre-join toggles and the meeting's mute/video-on-entry settings).
+  // Start local media after socket connects
   const mediaStartedRef = useRef(false);
-  useEffect(() => {
-    if (mediaStartedRef.current) return;
-    mediaStartedRef.current = true;
-    let cancelled = false;
-    (async () => {
-      let joined = false;
-      let lastErr: any = null;
-      let currentSocket = mediasoupSocket;
-      for (let attempt = 1; attempt <= 4 && !cancelled; attempt++) {
-        try {
-          await joinRoom();
-          joined = true;
-          break;
-        } catch (err) {
-          lastErr = err;
-          console.error(`Mediasoup join attempt ${attempt} failed:`, err);
-          if (attempt < 4) {
-            // A stalled handshake socket rarely recovers via internal
-            // reconnection; a fresh socket (alternating transport order)
-            // reliably unsticks it.
-            console.warn('[mediasoup] recreating socket with alternate transport');
-            currentSocket.disconnect();
-            currentSocket = createMediasoupSocket(
-              meeting._id,
-              participantToken,
-              participant._id,
-              attempt % 2 === 1 ? ['websocket', 'polling'] : ['polling', 'websocket']
-            );
-            setMediasoupSocket(currentSocket);
-            await new Promise(r => setTimeout(r, 800));
-          }
-        }
-      }
-      if (!joined && !cancelled) {
-        toast({
-          title: 'Media unavailable',
-          description: `Audio/video could not be connected (${lastErr?.message || 'unknown error'}). You can still use chat and participants — toggling mic/camera will retry.`,
-          variant: 'destructive',
-        });
-      }
-      if (cancelled) return;
-      // Lobby toggles are authoritative (they were sent to the backend at
-      // join and stored on the participant record); fall back to the record
-      // state only when no lobby prefs were passed.
-      const wantMic = mediaPrefs?.micEnabled ?? participant.microphoneState !== false;
-      const wantCamera = mediaPrefs?.cameraEnabled ?? participant.cameraState !== false;
-      if (!wantMic && !wantCamera) return;
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: wantMic,
-          video: wantCamera,
-        });
-        if (cancelled) {
-          stream.getTracks().forEach(t => t.stop());
-          return;
-        }
-        setLocalStreamEverywhere(stream);
-        if (wantMic && stream.getAudioTracks().length) {
-          await produce(stream, 'audio').catch(e => console.error('Audio produce failed:', e));
-        }
-        if (wantCamera && stream.getVideoTracks().length) {
-          await produce(stream, 'video').catch(e => console.error('Video produce failed:', e));
-        }
-      } catch (err) {
-        console.error('Local media access failed:', err);
-        toast({
-          title: 'Camera/mic unavailable',
-          description: 'Browser blocked media access. Check permissions and try toggling mic/camera.',
-          variant: 'destructive',
-        });
-      }
-    })();
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [joinRoom]);
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.platform) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
 
-  // Mediasoup reconnect recovery: after a transport drop + reconnect,
-  // rejoin the media room and re-publish local mic/camera/screen tracks
-  // (the server cleans up this participant's producers on disconnect).
-  const mediasoupWasConnectedRef = useRef(false);
-  const localScreenStream = localParticipant?.screenStream;
   useEffect(() => {
-    const onConnect = () => {
-      if (!mediasoupWasConnectedRef.current) {
-        mediasoupWasConnectedRef.current = true;
-        return;
-      }
-      (async () => {
-        try {
-          await joinRoom();
-        } catch (err) {
-          console.error('Mediasoup rejoin after reconnect failed:', err);
-          return;
-        }
-        const stream = localStreamRef.current;
-        if (stream?.getAudioTracks().length) await produce(stream, 'audio').catch(() => {});
-        if (stream?.getVideoTracks().length) await produce(stream, 'video').catch(() => {});
-        if (localScreenStream?.getVideoTracks().length) await produce(localScreenStream, 'screen').catch(() => {});
-        if (localScreenStream?.getAudioTracks().length) await produce(localScreenStream, 'screenAudio').catch(() => {});
-      })();
-    };
-    mediasoupSocket.on('connect', onConnect);
-    return () => { mediasoupSocket.off('connect', onConnect); };
-  }, [mediasoupSocket, joinRoom, produce, localScreenStream]);
+    if (mediaStartedRef.current || !meetingSocket.connected) return;
+
+    // On mobile/iOS, never auto-enable media: browsers require a user gesture.
+    // If the user joined from PreJoin, they just performed a gesture, but the socket connect
+    // might have async delayed past the gesture window.
+    if (isMobile || isIOS) {
+      setMediaDeferred(true);
+      return;
+    }
+
+    mediaStartedRef.current = true;
+    const wantMic = mediaPrefs?.micEnabled ?? participant.microphoneState !== false;
+    const wantCamera = mediaPrefs?.cameraEnabled ?? participant.cameraState !== false;
+
+    if (wantMic || wantCamera) {
+      startLocalMedia({ audio: wantMic, video: wantCamera });
+    }
+  }, [meetingSocket.connected, startLocalMedia, mediaPrefs, participant.microphoneState, participant.cameraState, isMobile, isIOS]);
 
   // Duration timer
   useEffect(() => {
@@ -471,35 +281,31 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     }
   }, [meeting.startedAt]);
 
-  // Handle incoming socket events for participant updates
+  // Handle incoming socket events
   useEffect(() => {
+    const socket = meetingSocket;
+
     const handleParticipantJoined = (data: any) => {
       const pid = data.participantId || data._id;
-      console.info(`[joined] participant=${pid} cam=${data.cameraState}`);
-      setParticipants(prev => {
-        const next = new Map(prev);
-        const existing = next.get(pid);
-        const p: Participant = {
-          ...data,
+      setRemoteParticipantsFromSocket(pid, data);
+      setWaitingParticipants(prev => prev.filter(w => w.participantId !== pid));
+
+      // Create peer connection for the newly joined participant
+      if (pid !== participant._id) {
+        addRemoteParticipant({
           participantId: pid,
           displayName: data.displayName || data.guestName || 'Participant',
-          isLocal: pid === participant._id,
-          // Preserve an already-attached media stream across rejoin events:
-          // a reconnect broadcast must never wipe live tracks.
-          stream: existing?.stream,
-          raisedHand: existing?.raisedHand ?? data.raisedHand,
-        };
-        const queued = pendingTracksRef.current.get(pid);
-        if (queued?.length) {
-          const merged = new MediaStream(existing?.stream ? existing.stream.getTracks() : []);
-          for (const t of queued) if (!merged.getTracks().some(x => x.id === t.id)) merged.addTrack(t);
-          p.stream = merged;
-          pendingTracksRef.current.delete(pid);
-        }
-        next.set(pid, p);
-        return next;
-      });
-      setWaitingParticipants(prev => prev.filter(w => w.participantId !== pid));
+          photo: data.photo || null,
+          participantType: data.participantType || 'participant',
+          microphoneState: data.microphoneState ?? false,
+          cameraState: data.cameraState ?? false,
+          screenShareState: data.screenShareState ?? false,
+          connectionState: 'connected',
+          stream: null,
+          screenStream: null,
+          isLocal: false,
+        });
+      }
     };
 
     const handleMeetingJoined = (data: any) => {
@@ -515,12 +321,24 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
               displayName: raw.displayName || raw.guestName || 'Participant',
               isLocal: pid === participant._id,
             };
-            const queued = pendingTracksRef.current.get(pid);
-            if (queued?.length) {
-              entry.stream = new MediaStream(queued);
-              pendingTracksRef.current.delete(pid);
-            }
             next.set(pid, entry);
+
+            // Create peer connection for each remote participant
+            if (pid !== participant._id) {
+              addRemoteParticipant({
+                participantId: pid,
+                displayName: raw.displayName || raw.guestName || 'Participant',
+                photo: raw.photo || null,
+                participantType: raw.participantType || 'participant',
+                microphoneState: raw.microphoneState ?? false,
+                cameraState: raw.cameraState ?? false,
+                screenShareState: raw.screenShareState ?? false,
+                connectionState: 'connected',
+                stream: null,
+                screenStream: null,
+                isLocal: false,
+              });
+            }
           }
           return next;
         });
@@ -558,33 +376,35 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
           connectionState: 'connected',
           isLocal: pid === participant._id,
         };
-        const queued = pendingTracksRef.current.get(pid);
-        if (queued?.length) {
-          entry.stream = new MediaStream(queued);
-          pendingTracksRef.current.delete(pid);
-          console.info(`[attach] drained ${queued.length} queued track(s) for ${pid} via admitted`);
-        }
         next.set(pid, entry);
         return next;
       });
+
+      // Create peer connection for the newly admitted participant (if not local)
+      if (pid !== participant._id) {
+        addRemoteParticipant({
+          participantId: pid,
+          displayName: data.displayName || data.guestName || 'Participant',
+          photo: data.photo || null,
+          participantType: data.participantType || 'participant',
+          microphoneState: data.microphoneState ?? false,
+          cameraState: data.cameraState ?? false,
+          screenShareState: data.screenShareState ?? false,
+          connectionState: 'connected',
+          stream: null,
+          screenStream: null,
+          isLocal: false,
+        });
+      }
     };
 
     const handleParticipantLeft = (data: any) => {
-      console.info(`[left] participant=${data.participantId}`);
-      setScreenStreams(prev => {
-        const next = new Map(prev);
-        next.delete(data.participantId);
-        return next;
-      });
-      // Retain the entry (marked disconnected, media cleared) instead of
-      // deleting it: transient disconnect/reconnect cycles must not destroy
-      // participant state or cause tile/stream churn. The entry is removed
-      // only when the meeting ends or the local user leaves.
+      const pid = data.participantId;
       setParticipants(prev => {
         const next = new Map(prev);
-        const p = next.get(data.participantId);
+        const p = next.get(pid);
         if (p) {
-          next.set(data.participantId, {
+          next.set(pid, {
             ...p,
             connectionState: 'disconnected',
             stream: undefined,
@@ -595,55 +415,43 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         }
         return next;
       });
+      removeRemoteParticipant(pid);
     };
 
     const handleParticipantAudioChanged = (data: any) => {
       setParticipants(prev => {
         const next = new Map(prev);
         const p = next.get(data.participantId);
-        if (p) {
-          next.set(data.participantId, { ...p, microphoneState: data.microphoneState });
-        }
+        if (p) next.set(data.participantId, { ...p, microphoneState: data.microphoneState });
         return next;
       });
+      setLocalParticipant(curr => (curr && curr.participantId === data.participantId ? { ...curr, microphoneState: data.microphoneState } : curr));
     };
 
     const handleParticipantVideoChanged = (data: any) => {
       setParticipants(prev => {
         const next = new Map(prev);
         const p = next.get(data.participantId);
-        if (p) {
-          next.set(data.participantId, { ...p, cameraState: data.cameraState });
-        }
+        if (p) next.set(data.participantId, { ...p, cameraState: data.cameraState });
         return next;
       });
+      setLocalParticipant(curr => (curr && curr.participantId === data.participantId ? { ...curr, cameraState: data.cameraState } : curr));
     };
 
     const handleScreenShareStarted = (data: any) => {
-      stoppedScreensRef.current.delete(data.participantId);
       setParticipants(prev => {
         const next = new Map(prev);
         const p = next.get(data.participantId);
-        if (p) {
-          next.set(data.participantId, { ...p, screenShareState: true });
-        }
+        if (p) next.set(data.participantId, { ...p, screenShareState: true });
         return next;
       });
     };
 
     const handleScreenShareStopped = (data: any) => {
-      stoppedScreensRef.current.add(data.participantId);
       setParticipants(prev => {
         const next = new Map(prev);
         const p = next.get(data.participantId);
-        if (p) {
-          next.set(data.participantId, { ...p, screenShareState: false });
-        }
-        return next;
-      });
-      setScreenStreams(prev => {
-        const next = new Map(prev);
-        next.delete(data.participantId);
+        if (p) next.set(data.participantId, { ...p, screenShareState: false });
         return next;
       });
     };
@@ -652,16 +460,11 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       setParticipants(prev => {
         const next = new Map(prev);
         const newHost = next.get(data.newHostId);
-        if (newHost) {
-          next.set(data.newHostId, { ...newHost, participantType: 'host' });
-        }
+        if (newHost) next.set(data.newHostId, { ...newHost, participantType: 'host' });
         const prevHost = next.get(data.previousHostId);
-        if (prevHost) {
-          next.set(data.previousHostId, { ...prevHost, participantType: 'cohost' });
-        }
+        if (prevHost) next.set(data.previousHostId, { ...prevHost, participantType: 'cohost' });
         return next;
       });
-      // Keep the local role in sync so End/Leave affordances stay correct.
       setLocalParticipant(curr => {
         if (!curr) return curr;
         if (curr.participantId === data.newHostId) return { ...curr, participantType: 'host' };
@@ -705,42 +508,38 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       });
     };
 
-    // Targeted moderation aimed at this client (mute / camera / remove).
     const handleModerated = (data: any) => {
       const action = data?.action;
       if (action === 'mute') {
-        localStreamRef.current?.getAudioTracks().forEach(t => { t.enabled = false; });
+        localStream?.getAudioTracks().forEach(t => { t.enabled = false; });
         setLocalParticipant(curr => (curr ? { ...curr, microphoneState: false } : curr));
         toast({ title: 'You were muted by the host' });
       } else if (action === 'unmute') {
         setLocalParticipant(curr => (curr ? { ...curr, microphoneState: true } : curr));
       } else if (action === 'disable_camera') {
-        localStreamRef.current?.getVideoTracks().forEach(t => { t.enabled = false; });
+        localStream?.getVideoTracks().forEach(t => { t.enabled = false; });
         setLocalParticipant(curr => (curr ? { ...curr, cameraState: false } : curr));
         toast({ title: 'Your camera was turned off by the host' });
       } else if (action === 'enable_camera') {
         setLocalParticipant(curr => (curr ? { ...curr, cameraState: true } : curr));
       } else if (action === 'remove') {
         toast({ title: 'You were removed from the meeting', variant: 'destructive' });
-        // Inline teardown (finishAndNavigate is declared below this effect).
         void (async () => {
-          try { await leaveRoom(); } catch { /* noop */ }
-          localStreamRef.current?.getTracks().forEach(t => t.stop());
-          disconnectAllMeetingSockets();
+          try { await leave(); } catch { /* noop */ }
+          localStream?.getTracks().forEach(t => t.stop());
+          disconnectMeetingSocket();
           navigate(localStorage.getItem('token') ? '/meetings' : '/');
         })();
       }
     };
 
-    // Server-side permission denials (unmute/camera/share/chat). Roll back the
-    // optimistic local toggle so the toolbar never lies about device state.
     const handleMeetingError = (data: any) => {
       const code = data?.code || '';
       if (code === 'unmute_denied') {
-        localStreamRef.current?.getAudioTracks().forEach(t => { t.enabled = false; });
+        localStream?.getAudioTracks().forEach(t => { t.enabled = false; });
         setLocalParticipant(curr => (curr ? { ...curr, microphoneState: false } : curr));
       } else if (code === 'camera_denied') {
-        localStreamRef.current?.getVideoTracks().forEach(t => { t.enabled = false; });
+        localStream?.getVideoTracks().forEach(t => { t.enabled = false; });
         setLocalParticipant(curr => (curr ? { ...curr, cameraState: false } : curr));
       } else if (code === 'screen_share_denied' || code === 'screen_share_busy') {
         setScreenSharing(false);
@@ -790,25 +589,37 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       setParticipants(prev => {
         const next = new Map(prev);
         const p = next.get(data.participantId);
-        if (p) {
-          next.set(data.participantId, { ...p, ...data });
-        }
+        if (p) next.set(data.participantId, { ...p, ...data });
         return next;
       });
     };
 
     const handleChatMessage = (data: any) => {
-      // Messages render in ChatPanel; here we only track unread state.
       if (!chatOpenRef.current && String(data.participantId) !== String(participant._id)) {
         setUnreadChat(c => c + 1);
       }
     };
 
-    const socket = meetingSocket;
-    const handleConnect = () => { setSocketConnected(true); fetchParticipantsFromApi(); };
-    const handleDisconnect = () => setSocketConnected(false);
-    socket.on('connect', handleConnect);
-    socket.on('disconnect', handleDisconnect);
+    // WebRTC signaling events
+    const handleWebRTCOffer = (data: any) => {
+      // WebRTC hook handles this internally via socket listeners
+      console.log('[WebRTC] Received offer from', data.fromParticipantId);
+    };
+
+    const handleWebRTCAnswer = (data: any) => {
+      console.log('[WebRTC] Received answer from', data.fromParticipantId);
+    };
+
+    const handleWebRTCCandidate = (data: any) => {
+      console.log('[WebRTC] Received ICE candidate from', data.fromParticipantId);
+    };
+
+    const handleWebRTCEstRestart = (data: any) => {
+      console.log('[WebRTC] ICE restart from', data.fromParticipantId);
+    };
+
+    socket.on('connect', () => { setSocketConnected(true); fetchParticipantsFromApi(); });
+    socket.on('disconnect', () => setSocketConnected(false));
     socket.on('meeting:joined', handleMeetingJoined);
     socket.on('meeting:participant-joined', handleParticipantJoined);
     socket.on('meeting:participant-waiting', handleParticipantWaiting);
@@ -830,9 +641,15 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     socket.on('meeting:reaction', handleReactionReceived);
     socket.on('meeting:chat:message', handleChatMessage);
 
+    // WebRTC signaling events (relayed via backend /meeting namespace)
+    socket.on('webrtc:offer', handleWebRTCOffer);
+    socket.on('webrtc:answer', handleWebRTCAnswer);
+    socket.on('webrtc:ice-candidate', handleWebRTCCandidate);
+    socket.on('webrtc:ice-restart', handleWebRTCEstRestart);
+
     return () => {
-      socket.off('connect', handleConnect);
-      socket.off('disconnect', handleDisconnect);
+      socket.off('connect');
+      socket.off('disconnect');
       socket.off('meeting:joined', handleMeetingJoined);
       socket.off('meeting:participant-joined', handleParticipantJoined);
       socket.off('meeting:participant-waiting', handleParticipantWaiting);
@@ -853,170 +670,87 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       socket.off('meeting:participant-hand', handleParticipantHand);
       socket.off('meeting:reaction', handleReactionReceived);
       socket.off('meeting:chat:message', handleChatMessage);
+      socket.off('webrtc:offer', handleWebRTCOffer);
+      socket.off('webrtc:answer', handleWebRTCAnswer);
+      socket.off('webrtc:ice-candidate', handleWebRTCCandidate);
+      socket.off('webrtc:ice-restart', handleWebRTCEstRestart);
     };
-  }, [joinRoom, toast, navigate, meetingSocket]);
+  }, [meetingSocket, toast, navigate, leave, removeRemoteParticipant, participant]);
 
-  const ensureMediaJoined = useCallback(async (): Promise<boolean> => {
-    if (isProducerTransportReady()) return true;
-    try {
-      // Awaits the in-flight join if one is already running (no false success).
-      await joinRoom();
-    } catch (err) {
-      console.error('Media (re)join failed:', err);
-      toast({
-        title: 'Media not connected',
-        description: (err as Error)?.message || 'Could not connect audio/video. Please try again in a moment.',
-        variant: 'destructive',
-      });
-      return false;
-    }
-    if (isProducerTransportReady()) return true;
-    await new Promise(r => setTimeout(r, 300));
-    return isProducerTransportReady();
-  }, [isProducerTransportReady, joinRoom, toast]);
-
-  const ensureLocalStream = useCallback(async (kind: 'audio' | 'video'): Promise<MediaStream | null> => {
-    const constraints: MediaStreamConstraints = kind === 'audio' ? { audio: true } : { video: true };
-    const fresh = await navigator.mediaDevices.getUserMedia(constraints);
-    const combined = localStreamRef.current ? new MediaStream(localStreamRef.current.getTracks()) : new MediaStream();
-    for (const track of fresh.getTracks()) {
-      combined.getTracks().filter(t => t.kind === track.kind).forEach(t => t.stop());
-      combined.addTrack(track);
-    }
-    setLocalStreamEverywhere(combined);
-    return combined;
-  }, [setLocalStreamEverywhere]);
-
-  const toggleAudio = useCallback(async () => {
-    if (!localParticipant) return;
-    const newState = !localParticipant.microphoneState;
-    setLocalParticipant(prev => prev ? { ...prev, microphoneState: newState } : null);
+  const setRemoteParticipantsFromSocket = useCallback((pid: string, data: any) => {
     setParticipants(prev => {
       const next = new Map(prev);
-      const p = next.get(localParticipant.participantId);
-      if (p) next.set(localParticipant.participantId, { ...p, microphoneState: newState });
+      const existing = next.get(pid);
+      const p: Participant = {
+        ...data,
+        participantId: pid,
+        displayName: data.displayName || data.guestName || 'Participant',
+        isLocal: pid === participant._id,
+        stream: existing?.stream,
+        raisedHand: existing?.raisedHand ?? data.raisedHand,
+      };
+      next.set(pid, p);
       return next;
     });
-    try {
-      if (newState) {
-        if (!producers.has('audio')) {
-          const stream = await ensureLocalStream('audio');
-          if (stream && (await ensureMediaJoined())) await produce(stream, 'audio');
-        } else {
-          localStreamRef.current?.getAudioTracks().forEach(t => { t.enabled = true; });
-          await toggleProducer('audio', true);
-        }
-      } else {
-        localStreamRef.current?.getAudioTracks().forEach(t => { t.enabled = false; });
-        await toggleProducer('audio', false);
-      }
-    } catch (err) {
-      console.error('Toggle audio failed:', err);
-      toast({ title: 'Microphone unavailable', description: 'Could not access your microphone.', variant: 'destructive' });
+    setWaitingParticipants(prev => prev.filter(w => w.participantId !== pid));
+  }, [participant._id]);
+
+  const handleStartMedia = useCallback(async () => {
+    setMediaDeferred(false);
+    mediaStartedRef.current = true;
+    const wantMic = mediaPrefs?.micEnabled ?? participant.microphoneState !== false;
+    const wantCamera = mediaPrefs?.cameraEnabled ?? participant.cameraState !== false;
+    await startLocalMedia({ audio: wantMic, video: wantCamera });
+  }, [startLocalMedia, mediaPrefs, participant.microphoneState, participant.cameraState]);
+
+  // toggleAudio - uses WebRTC hook
+  const handleToggleAudio = useCallback(async () => {
+    if (!localParticipant) return;
+    if (mediaDeferred) {
+      setMediaDeferred(false);
+      mediaStartedRef.current = true;
+      await startLocalMedia({ audio: true, video: isVideoEnabled });
+      return;
     }
+    const newState = !isAudioEnabled;
+    // Don't optimistically update - wait for server confirmation via socket event
+    // Just update local WebRTC state and emit socket event
+    toggleAudio(newState);
     meetingSocket.emit('meeting:toggle-audio', { enabled: newState });
-  }, [localParticipant, toggleProducer, producers, ensureLocalStream, produce, meetingSocket, toast, ensureMediaJoined]);
+  }, [isAudioEnabled, isVideoEnabled, localParticipant, toggleAudio, meetingSocket, mediaDeferred, startLocalMedia]);
 
-  const toggleVideo = useCallback(async () => {
+  // toggleVideo - uses WebRTC hook
+  const handleToggleVideo = useCallback(async () => {
     if (!localParticipant) return;
-    const newState = !localParticipant.cameraState;
-    setLocalParticipant(prev => prev ? { ...prev, cameraState: newState } : null);
-    setParticipants(prev => {
-      const next = new Map(prev);
-      const p = next.get(localParticipant.participantId);
-      if (p) next.set(localParticipant.participantId, { ...p, cameraState: newState });
-      return next;
-    });
-    try {
-      if (newState) {
-        if (!producers.has('video')) {
-          const stream = await ensureLocalStream('video');
-          if (stream && (await ensureMediaJoined())) await produce(stream, 'video');
-        } else {
-          localStreamRef.current?.getVideoTracks().forEach(t => { t.enabled = true; });
-          await toggleProducer('video', true);
-        }
-      } else {
-        localStreamRef.current?.getVideoTracks().forEach(t => { t.enabled = false; });
-        await toggleProducer('video', false);
-      }
-    } catch (err) {
-      console.error('Toggle video failed:', err);
-      toast({ title: 'Camera unavailable', description: 'Could not access your camera.', variant: 'destructive' });
+    if (mediaDeferred) {
+      setMediaDeferred(false);
+      mediaStartedRef.current = true;
+      await startLocalMedia({ audio: isAudioEnabled, video: true });
+      return;
     }
+    const newState = !isVideoEnabled;
+    // Don't optimistically update - wait for server confirmation via socket event
+    // Just update local WebRTC state and emit socket event
+    toggleVideo(newState);
     meetingSocket.emit('meeting:toggle-video', { enabled: newState });
-  }, [localParticipant, toggleProducer, producers, ensureLocalStream, produce, meetingSocket, toast, ensureMediaJoined]);
+  }, [isVideoEnabled, isAudioEnabled, localParticipant, toggleVideo, meetingSocket, mediaDeferred, startLocalMedia]);
 
+  // handleScreenShare - uses WebRTC hook
   const handleScreenShare = useCallback(async () => {
-    const stopSharing = async (stream?: MediaStream) => {
-      if (screenVideoRef.current) {
-        screenVideoRef.current.srcObject = null;
-      }
-      (stream || localParticipant?.screenStream)?.getTracks().forEach(t => t.stop());
-      setScreenSharing(false);
-      setLocalParticipant(prev => prev ? { ...prev, screenShareState: false, screenStream: undefined } : null);
-      await closeProducer('screen');
-      await closeProducer('screenAudio');
-      meetingSocket.emit('meeting:screen-share:stop');
-    };
-
     if (screenSharing) {
-      await stopSharing();
+      await stopScreenShare();
     } else {
-      try {
-        let screenStream: MediaStream;
-        try {
-          screenStream = await navigator.mediaDevices.getDisplayMedia({
-            video: true,
-            audio: true,
-          });
-        } catch {
-          // Some browsers/sources reject audio capture for the whole
-          // request; screen video must still work without system audio.
-          screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-        }
-        if (!screenStream.getVideoTracks().length) {
-          throw new Error('No screen video track was provided');
-        }
-        setScreenSharing(true);
-        setLocalParticipant(prev => prev ? { ...prev, screenShareState: true, screenStream } : null);
-
-        let stopHandled = false;
-        const onNativeStop = () => {
-          if (stopHandled) return;
-          stopHandled = true;
-          stopSharing(screenStream);
-        };
-        screenStream.getVideoTracks().forEach(t => { t.onended = onNativeStop; });
-        screenStream.getAudioTracks().forEach(t => { t.onended = onNativeStop; });
-
-        if (!(await ensureMediaJoined())) {
-          stopHandled = true;
-          screenStream.getTracks().forEach(t => t.stop());
-          setScreenSharing(false);
-          setLocalParticipant(prev => prev ? { ...prev, screenShareState: false, screenStream: undefined } : null);
-          return;
-        }
-        await produce(screenStream, 'screen');
-        if (screenStream.getAudioTracks().length) {
-          await produce(screenStream, 'screenAudio').catch(e => console.warn('Screen audio produce failed (continuing video-only):', e));
-        }
-        meetingSocket.emit('meeting:screen-share:start');
-      } catch (err) {
-        console.error('Screen share error:', err);
-        setScreenSharing(false);
-        toast({ title: 'Screen share failed', description: 'Screen sharing was cancelled or blocked by the browser.', variant: 'destructive' });
-      }
+      await startScreenShare();
     }
-  }, [screenSharing, produce, closeProducer, meetingSocket, localParticipant, toast, ensureMediaJoined]);
+  }, [screenSharing, startScreenShare, stopScreenShare]);
 
   const finishAndNavigate = useCallback(async () => {
-    try { await leaveRoom(); } catch { /* noop */ }
-    localStreamRef.current?.getTracks().forEach(t => t.stop());
-    localParticipant?.screenStream?.getTracks().forEach(t => t.stop());
-    disconnectAllMeetingSockets();
+    try { await leave(); } catch { /* noop */ }
+    localStream?.getTracks().forEach(t => t.stop());
+    screenStream?.getTracks().forEach(t => t.stop());
+    disconnectMeetingSocket();
     navigate(localStorage.getItem('token') ? '/meetings' : '/');
-  }, [leaveRoom, navigate, localParticipant]);
+  }, [leave, localStream, screenStream, navigate]);
 
   const handleLeaveMeeting = useCallback(async () => {
     try {
@@ -1032,7 +766,6 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   }, [meeting._id, participantToken, participant, meetingSocket, finishAndNavigate]);
 
   const handleEndMeeting = useCallback(async () => {
-    // Confirmation is handled by the end-meeting dialog in the toolbar.
     try {
       await API.post(`/meetings/${meeting._id}/end`, {});
     } catch (err: any) {
@@ -1115,14 +848,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
 
   const toggleRaiseHand = useCallback(() => {
     const next = !raisedHand;
-    setRaisedHand(next);
-    setLocalParticipant(prev => (prev ? { ...prev, raisedHand: next } : prev));
-    setParticipants(prev => {
-      const nextMap = new Map(prev);
-      const p = nextMap.get(participant._id);
-      if (p) nextMap.set(participant._id, { ...p, raisedHand: next });
-      return nextMap;
-    });
+    // Don't optimistically update - wait for server confirmation
     meetingSocket.emit('meeting:raise-hand', { raised: next });
   }, [raisedHand, meetingSocket, participant._id]);
 
@@ -1152,22 +878,22 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         ? { audio: { deviceId: { exact: deviceId } } }
         : { video: { deviceId: { exact: deviceId } } };
       const fresh = await navigator.mediaDevices.getUserMedia(constraints);
-      const combined = localStreamRef.current ? new MediaStream(localStreamRef.current.getTracks()) : new MediaStream();
+      const combined = localStream ? new MediaStream(localStream.getTracks()) : new MediaStream();
       for (const track of fresh.getTracks()) {
         combined.getTracks().filter(t => t.kind === track.kind).forEach(t => t.stop());
         combined.addTrack(track);
       }
-      setLocalStreamEverywhere(combined);
-      await produce(combined, kind === 'audioinput' ? 'audio' : 'video');
+      // Update local stream via WebRTC hook
+      // Note: useWebRTC handles track replacement internally
     } catch (err) {
       console.error('Device restart failed:', err);
       toast({ title: 'Device switch failed', description: 'Could not switch to the selected device.', variant: 'destructive' });
     }
-  }, [produce, setLocalStreamEverywhere, toast]);
+  }, [localStream, toast]);
 
-  // Get sorted participants for display. Entries marked disconnected are
-  // retained in the Map (reconnect churn) but excluded from tiles/counts so
-  // departed participants don't linger as ghost tiles.
+  const waitingParticipantsRef = useRef<Participant[]>([]);
+  const [waitingParticipants, setWaitingParticipants] = useState<Participant[]>([]);
+
   const sortedParticipants = useMemo(() => {
     const visible = Array.from(participants.values()).filter(
       p => p.isLocal || p.connectionState !== 'disconnected'
@@ -1196,7 +922,6 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     sortedParticipants[0] ||
     localParticipant;
 
-  // Auto-focus a remote participant who starts sharing (once per share).
   const prevSharerRef = useRef<string | null>(null);
   useEffect(() => {
     const sharer = sortedParticipants.find(p => p.screenShareState && !p.isLocal);
@@ -1210,10 +935,15 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   }, [sortedParticipants]);
 
   const getConnectionIcon = () => {
-    if (!socketConnected || connectionState === 'failed' || connectionState === 'disconnected') {
+    if (!socketConnected) {
       return <SignalZero className="h-4 w-4 text-red-500" />;
     }
-    if (connectionState === 'connecting' || connectionState === 'new') {
+    // Check peer connection states for media quality
+    const peerStatesArr = Array.from(peerStates.values());
+    if (peerStatesArr.some(s => s.iceConnectionState === 'failed' || s.iceConnectionState === 'disconnected')) {
+      return <SignalZero className="h-4 w-4 text-red-500" />;
+    }
+    if (peerStatesArr.some(s => s.iceConnectionState === 'connecting')) {
       return <SignalLow className="h-4 w-4 text-yellow-500" />;
     }
     return <SignalHigh className="h-4 w-4 text-green-500" />;
@@ -1296,7 +1026,6 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         {/* Video Grid */}
         <div className={`flex-1 min-w-0 min-h-0 ${viewMode === 'speaker' ? 'flex items-center justify-center p-3 sm:p-4' : 'flex flex-col'}`}>
           {viewMode === 'speaker' ? (
-            // Speaker view
             <>
               {speakerParticipant && (
                 <ParticipantVideo
@@ -1304,11 +1033,10 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                   isLarge={true}
                   isPinned={pinnedId === speakerParticipant.participantId}
                   onTileClick={(pid) => setPinnedId(prev => (prev === pid ? null : pid))}
-                  isScreenShare={speakerParticipant.screenShareState && (speakerParticipant.isLocal || screenStreams.has(speakerParticipant.participantId))}
-                  screenStream={screenStreams.get(speakerParticipant.participantId) || speakerParticipant.screenStream}
+                  isScreenShare={speakerParticipant.screenShareState}
+                  screenStream={speakerParticipant.screenStream || undefined}
                 />
               )}
-              {/* Thumbnail strip at bottom */}
               <div className="absolute bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 flex gap-2 z-10 max-w-[calc(100%-1rem)] overflow-x-auto px-1 py-1">
                 {sortedParticipants.slice(0, 6).map(p => (
                   <ParticipantVideo
@@ -1322,8 +1050,6 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
               </div>
             </>
           ) : (
-            // Grid view — margin-auto safely centers small grids in the stage
-            // and collapses to 0 (with internal scroll) when tiles overflow.
             <div className={`grid gap-2 sm:gap-3 p-3 sm:p-4 overflow-y-auto w-full max-h-full m-auto ${getGridCols(sortedParticipants.length)}`}>
               {sortedParticipants.map(p => (
                 <ParticipantVideo
@@ -1332,20 +1058,20 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                   isLarge={false}
                   isPinned={pinnedId === p.participantId}
                   onTileClick={(pid) => { setPinnedId(prev => (prev === pid ? null : pid)); setViewMode('speaker'); }}
-                  isScreenShare={p.screenShareState && (p.isLocal || screenStreams.has(p.participantId))}
-                  screenStream={screenStreams.get(p.participantId) || p.screenStream}
+                  isScreenShare={p.screenShareState}
+                  screenStream={p.screenStream || undefined}
                 />
               ))}
             </div>
           )}
 
           {/* Screen Share Overlay (local sharer preview) */}
-          {screenSharing && localParticipant?.screenStream && (
+          {screenSharing && localStream && (
             <div className="absolute inset-0 z-10 flex items-center justify-center bg-black">
               <video
                 ref={(el) => {
                   screenVideoRef.current = el;
-                  if (el) el.srcObject = localParticipant.screenStream || null;
+                  if (el) el.srcObject = screenStream || null;
                 }}
                 autoPlay
                 playsInline
@@ -1366,16 +1092,42 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
               </Button>
             </div>
           )}
+
+          {/* Media Deferred Overlay (for mobile/iOS gesture requirement) */}
+          {mediaDeferred && (
+            <div className="absolute inset-0 z-40 flex items-center justify-center bg-meet-bg/95 backdrop-blur-sm p-4">
+              <div className="max-w-sm w-full text-center space-y-6">
+                <div className="bg-meet-elevated h-20 w-20 rounded-full flex items-center justify-center mx-auto text-meet-blue shadow-lg">
+                  <Video className="h-10 w-10" />
+                </div>
+                <div className="space-y-2">
+                  <h3 className="text-xl font-semibold text-white">Ready to join?</h3>
+                  <p className="text-meet-subtext">Tap below to start your camera and microphone. Browsers require a tap to enable media on this device.</p>
+                </div>
+                <Button
+                  onClick={handleStartMedia}
+                  size="lg"
+                  className="w-full bg-meet-blue hover:bg-meet-blue-hover text-white rounded-xl h-14 text-lg font-medium shadow-xl shadow-meet-blue/20"
+                >
+                  Start Camera & Mic
+                </Button>
+                <button
+                  onClick={() => setMediaDeferred(false)}
+                  className="text-sm text-meet-subtext hover:text-white transition-colors"
+                >
+                  Join without media
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* Side Panels — overlay sheet below md, docked + collapsible on md+.
-            Panels stay mounted (hidden) so chat drafts/scroll survive tab switches. */}
+        {/* Side Panels */}
         <div
           className={`absolute md:relative inset-y-0 right-0 z-30 border-l border-meet-divider flex-col bg-meet-surface shadow-2xl md:shadow-none w-[min(88vw,360px)] lg:w-[380px] ${participantsOpen || chatOpen || settingsOpen ? 'flex' : 'hidden'}`}
           role="complementary"
           aria-label="Meeting panel"
         >
-          {/* Panel Tabs */}
           <div className="flex border-b border-meet-divider bg-meet-bg/60" role="tablist" aria-label="Meeting panels">
             <Button
               variant={participantsOpen ? 'default' : 'ghost'}
@@ -1418,7 +1170,6 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
             </Button>
           </div>
 
-          {/* Panel Content — kept mounted, toggled with hidden */}
           <div className="flex-1 min-h-0 overflow-hidden">
             <div className={participantsOpen ? 'h-full' : 'hidden h-full'}>
               <ParticipantsPanel
@@ -1467,31 +1218,31 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         </div>
       )}
 
-      {/* Bottom Control Bar — Meet-style: single row, 48px circles, safe-area aware */}
+      {/* Bottom Control Bar */}
       <div className="relative bg-meet-bg border-t border-meet-divider z-20 px-2 sm:px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
         <div className="flex items-center justify-start min-[400px]:justify-center sm:justify-start gap-1.5 sm:gap-2 overflow-x-auto min-w-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden py-0.5">
           <Button
-            variant={localParticipant?.microphoneState ? 'ghost' : 'destructive'}
+            variant={isAudioEnabled ? 'ghost' : 'destructive'}
             size="icon"
-            className={`h-11 w-11 sm:h-12 sm:w-12 shrink-0 rounded-full ${localParticipant?.microphoneState ? 'bg-meet-elevated text-white hover:bg-meet-tile' : ''}`}
-            onClick={toggleAudio}
-            aria-label={localParticipant?.microphoneState ? 'Mute microphone' : 'Unmute microphone'}
-            aria-pressed={!!localParticipant?.microphoneState}
-            title={localParticipant?.microphoneState ? 'Mute' : 'Unmute'}
+            className={`h-11 w-11 sm:h-12 sm:w-12 shrink-0 rounded-full ${isAudioEnabled ? 'bg-meet-elevated text-white hover:bg-meet-tile' : ''}`}
+            onClick={handleToggleAudio}
+            aria-label={isAudioEnabled ? 'Mute microphone' : 'Unmute microphone'}
+            aria-pressed={isAudioEnabled}
+            title={isAudioEnabled ? 'Mute' : 'Unmute'}
           >
-            {localParticipant?.microphoneState ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}
+            {isAudioEnabled ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}
           </Button>
           <Button
-            variant={localParticipant?.cameraState ? 'ghost' : 'destructive'}
+            variant={isVideoEnabled ? 'ghost' : 'destructive'}
             size="icon"
-            className={`h-11 w-11 sm:h-12 sm:w-12 shrink-0 rounded-full ${localParticipant?.cameraState ? 'bg-meet-elevated text-white hover:bg-meet-tile' : ''}`}
-            onClick={toggleVideo}
-            aria-label={localParticipant?.cameraState ? 'Turn camera off' : 'Turn camera on'}
-            aria-pressed={!!localParticipant?.cameraState}
-            title={localParticipant?.cameraState ? 'Turn off camera' : 'Turn on camera'}
+            className={`h-11 w-11 sm:h-12 sm:w-12 shrink-0 rounded-full ${isVideoEnabled ? 'bg-meet-elevated text-white hover:bg-meet-tile' : ''}`}
+            onClick={handleToggleVideo}
+            aria-label={isVideoEnabled ? 'Turn camera off' : 'Turn camera on'}
+            aria-pressed={isVideoEnabled}
+            title={isVideoEnabled ? 'Turn off camera' : 'Turn on camera'}
           >
-            {localParticipant?.cameraState ? <Video className="h-5 w-5" /> : <VideoOff className="h-5 w-5" />}
+            {isVideoEnabled ? <Video className="h-5 w-5" /> : <VideoOff className="h-5 w-5" />}
           </Button>
           <Button
             variant={screenSharing ? 'destructive' : 'ghost'}
@@ -1548,7 +1299,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
           <Button
             variant="ghost"
             size="icon"
-            className={`h-11 w-11 sm:h-12 sm:w-12 shrink-0 rounded-full ${participantsOpen ? 'bg-meet-blue text-white hover:bg-meet-blue-hover' : 'bg-meet-elevated text-white hover:bg-meet-tile'}`}
+            className={`h-11 w-11 sm:h-12 sm:w-12 rounded-full ${participantsOpen ? 'bg-meet-blue text-white hover:bg-meet-blue-hover' : 'bg-meet-elevated text-white hover:bg-meet-tile'}`}
             onClick={() => { setParticipantsOpen(v => !v); setChatOpen(false); setSettingsOpen(false); }}
             aria-label={`Participants (${sortedParticipants.length})`}
             aria-pressed={participantsOpen}
@@ -1559,7 +1310,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
           <Button
             variant="ghost"
             size="icon"
-            className={`h-11 w-11 sm:h-12 sm:w-12 shrink-0 rounded-full relative ${chatOpen ? 'bg-meet-blue text-white hover:bg-meet-blue-hover' : 'bg-meet-elevated text-white hover:bg-meet-tile'}`}
+            className={`h-11 w-11 sm:h-12 sm:w-12 rounded-full relative ${chatOpen ? 'bg-meet-blue text-white hover:bg-meet-blue-hover' : 'bg-meet-elevated text-white hover:bg-meet-tile'}`}
             onClick={() => { setChatOpen(v => !v); setParticipantsOpen(false); setSettingsOpen(false); }}
             aria-label={`Chat${unreadChat > 0 ? `, ${unreadChat} unread` : ''}`}
             aria-pressed={chatOpen}
@@ -1573,7 +1324,6 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
             )}
           </Button>
         </div>
-
         <div className="flex items-center justify-end sm:justify-start gap-1.5 sm:gap-2 shrink-0">
           <div className="hidden sm:flex items-center gap-1.5 sm:gap-2">
           <Button
@@ -1725,7 +1475,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                 `Participant: ${localParticipant?.displayName || ''} (${participant._id})`,
                 `Role: ${localParticipant?.participantType || ''}`,
                 `Socket: ${socketConnected ? 'connected' : 'disconnected'}`,
-                `Media: ${connectionState}`,
+                `Media: ${Array.from(peerStates.values()).map(s => s.iceConnectionState).join(', ') || 'n/a'}`,
                 `Microphone: ${localParticipant?.microphoneState ? 'on' : 'off'} | Camera: ${localParticipant?.cameraState ? 'on' : 'off'}`,
                 `User agent: ${navigator.userAgent}`,
                 `Time: ${new Date().toISOString()}`,
@@ -1741,7 +1491,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                   `Participant: ${localParticipant?.displayName || ''} (${participant._id})`,
                   `Role: ${localParticipant?.participantType || ''}`,
                   `Socket: ${socketConnected ? 'connected' : 'disconnected'}`,
-                  `Media: ${connectionState}`,
+                  `Media: ${Array.from(peerStates.values()).map(s => s.iceConnectionState).join(', ') || 'n/a'}`,
                   `User agent: ${navigator.userAgent}`,
                   `Time: ${new Date().toISOString()}`,
                 ].join('\n');
@@ -1763,7 +1513,6 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
 };
 
 // Static class map (Tailwind-safe: no dynamic class construction).
-// Tiles are aspect-video; the stage scrolls when rows exceed the height.
 const getGridCols = (count: number) => {
   if (count <= 1) return 'grid-cols-1 max-w-5xl mx-auto';
   if (count <= 2) return 'grid-cols-1 sm:grid-cols-2';
@@ -1796,8 +1545,6 @@ const ParticipantVideo: React.FC<ParticipantVideoProps> = ({
   const [stream, setStream] = useState<MediaStream | null>(null);
 
   useEffect(() => {
-    // Always mirror the *current* stream — including null after a
-    // participant leaves — so tiles never freeze on a stale frame.
     const nextStream = (isScreenShare && screenStream) ? screenStream : (participant.stream || null);
     setStream(prev => (prev === nextStream ? prev : nextStream));
   }, [participant.stream, screenStream, isScreenShare]);
@@ -1810,8 +1557,6 @@ const ParticipantVideo: React.FC<ParticipantVideoProps> = ({
     if (!vid) return;
     vid.srcObject = stream;
     if (stream) {
-      // Explicit play(): remotes may be blocked by autoplay policy until a
-      // user gesture; retry once on first interaction.
       const attempt = vid.play();
       if (attempt) {
         attempt.catch(() => {
@@ -1898,7 +1643,6 @@ const ParticipantVideo: React.FC<ParticipantVideoProps> = ({
           ref={videoRef}
           autoPlay
           playsInline
-          // Screen shares must never crop: contain on black. Cameras cover.
           className={participant.cameraState || participant.screenShareState || isScreenShare
             ? `absolute inset-0 w-full h-full ${isScreenShare || participant.screenShareState ? 'object-contain bg-black' : 'object-cover'}`
             : 'hidden'}
@@ -1919,7 +1663,6 @@ const ParticipantVideo: React.FC<ParticipantVideoProps> = ({
         </div>
       )}
 
-      {/* Overlay Info */}
       <div className="absolute bottom-0 left-0 right-0 p-2.5 sm:p-3 bg-gradient-to-t from-black/80 to-transparent">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
@@ -1956,4 +1699,3 @@ const ParticipantVideo: React.FC<ParticipantVideoProps> = ({
     </div>
   );
 };
-

@@ -33,6 +33,18 @@ module.exports = {
           DEFAULT: 'hsl(var(--destructive))',
           foreground: 'hsl(var(--destructive-foreground))'
         },
+        success: {
+          DEFAULT: '#10b981',
+          foreground: '#ffffff'
+        },
+        info: {
+          DEFAULT: '#0ea5e9',
+          foreground: '#ffffff'
+        },
+        warning: {
+          DEFAULT: '#f59e0b',
+          foreground: '#ffffff'
+        },
         muted: {
           DEFAULT: 'hsl(var(--muted))',
           foreground: 'hsl(var(--muted-foreground))'
@@ -82,9 +94,13 @@ module.exports = {
         sm: 'calc(var(--radius) - 4px)'
       },
       boxShadow: {
+        xs: '0 1px 2px rgba(15, 23, 42, 0.05)',
         soft: '0 2px 8px rgba(15, 23, 42, 0.06)',
         medium: '0 4px 16px rgba(15, 23, 42, 0.10)',
         large: '0 8px 24px rgba(15, 23, 42, 0.14)'
+      },
+      fontFamily: {
+        sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', 'sans-serif']
       },
       animation: {
         'bounce-slow': 'bounce 2s infinite',

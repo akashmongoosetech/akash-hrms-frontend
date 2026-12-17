@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { useToast } from '../../ui/toast';
 import { AlertCircle, X } from 'lucide-react';
+import { Button } from '../../ui/button';
 
 interface ConfirmationModalProps {
   isOpen: boolean;
@@ -23,6 +24,8 @@ export const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
 }) => {
   const { notify } = useToast();
 
+  if (!isOpen) return null;
+
   const handleClose = () => {
     onClose();
   };
@@ -37,48 +40,46 @@ export const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-      <div className="bg-white/90 backdrop-blur-md rounded-2xl shadow-2xl w-full max-w-md transition-all duration-300">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirm-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm animate-in fade-in duration-150"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleClose();
+      }}
+    >
+      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-border/70 bg-card shadow-large animate-in zoom-in-95 duration-150">
         {/* Modal Header */}
-        <div className="p-5 border-b border-border">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <AlertCircle className="h-5 w-5 text-destructive" />
-              <h2 className="text-xl font-medium text-gray-900">{title}</h2>
+        <div className="flex items-start justify-between gap-3 p-5">
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+              <AlertCircle className="h-5 w-5" />
+            </span>
+            <div>
+              <h2 id="confirm-modal-title" className="text-base font-semibold tracking-tight text-foreground">
+                {title}
+              </h2>
+              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{description}</p>
             </div>
-            <button
-              onClick={handleClose}
-              className="p-2 rounded-md hover:bg-gray-100 transition-colors"
-              aria-label="Close modal"
-            >
-              <X className="h-4 w-4" />
-            </button>
           </div>
-        </div>
-
-        {/* Confirmation Description */}
-        <div className="p-4">
-          <p className="text-sm text-gray-500 leading-relaxed">
-            {description}
-          </p>
+          <button
+            onClick={handleClose}
+            className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            aria-label="Close modal"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
         {/* Modal Footer */}
-        <div className="p-5 border-t border-border">
-          <div className="flex justify-end gap-3">
-            <button
-              onClick={handleClose}
-              className="px-4 py-2 rounded-md text-sm font-medium text-gray-500 hover:text-gray-900 transition-colors"
-            >
-              {cancelText}
-            </button>
-            <button
-              onClick={handleConfirm}
-              className="px-4 py-2 rounded-md text-sm font-medium text-destructive bg-destructive/10 hover:bg-destructive/20 transition-colors"
-            >
-              {confirmText}
-            </button>
-          </div>
+        <div className="flex items-center justify-end gap-2 border-t border-border/60 bg-muted/30 px-5 py-4">
+          <Button variant="outline" onClick={handleClose}>
+            {cancelText}
+          </Button>
+          <Button variant="destructive" onClick={handleConfirm}>
+            {confirmText}
+          </Button>
         </div>
       </div>
     </div>

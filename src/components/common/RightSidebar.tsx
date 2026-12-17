@@ -1,43 +1,8 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import {
-  LayoutDashboard,
-  User,
-  Users,
-  Building,
-  BarChart3,
-  Activity,
-  CalendarDays,
-  CalendarCheck,
-  CalendarX2,
-  Image,
-  Link,
-  Ticket,
-  Clock,
-  CalendarRange,
-  Wallet,
-  UserPlus,
-  Handshake,
-  FolderKanban,
-  Calendar,
-  Settings,
-  Menu,
-  ListTodo,
-  Briefcase,
-  BadgeIndianRupee,
-  Group,
-  MessageSquareMore,
-  Rss,
-  GraduationCap,
-  BadgeCheck,
-  Lightbulb,
-  HelpCircle,
-  MapPin,
-  ChevronDown,
-  Video,
-  UsersRound,
-} from "lucide-react";
+import { Calendar, ChevronDown, LayoutDashboard, Menu } from "lucide-react";
 import SettingsSidebar from "./SettingsSidebar";
+import SidebarIcon from "./SidebarIcon";
 import {
   Sidebar,
   SidebarContent,
@@ -51,26 +16,26 @@ import {
   SidebarRail,
   useSidebar,
 } from "../ui/sidebar";
+import {
+  settingsIcon,
+  settingsTone,
+  sidebarSections,
+  sidebarTones,
+  type SidebarTone,
+} from "@/config/sidebarConfig";
+import { cn } from "@/lib/utils";
 
-interface NavItem {
-  id: string;
-  name: string;
-  icon: React.ReactElement;
-  path: string;
-  roles?: string[];
-}
+const menuButtonBase =
+  "group/menu-button relative !h-10 !gap-2.5 !rounded-xl !px-2 text-[13px] font-medium ring-1 ring-inset ring-transparent transition-all duration-200 focus-visible:ring-2 focus-visible:ring-indigo-500/50 dark:text-slate-300 group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:!size-11 group-data-[collapsible=icon]:!justify-center group-data-[collapsible=icon]:!p-0";
 
-interface Section {
-  title: string;
-  icon?: React.ReactElement;
-  items: NavItem[];
-}
+const tooltipStyle =
+  "rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white shadow-lg dark:border-slate-600";
 
 export default function RightSidebar() {
   const navigate = useNavigate();
   const location = useLocation();
   const { state, isMobile, setOpenMobile } = useSidebar();
-  const [isRightSidebarOpen, setIsRightSidebarOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [openSections, setOpenSections] = useState<Record<string, boolean>>(() => {
     try {
       const raw = localStorage.getItem("sidebarSections");
@@ -86,298 +51,16 @@ export default function RightSidebar() {
   const closeMobile = () => setOpenMobile(false);
 
   // -------------------------
-  // NAVIGATION SECTIONS
-  // -------------------------
-  const sections: Section[] = [
-    {
-      title: "Dashboard",
-      items: [
-        {
-          id: "overview",
-          name: "Dashboard",
-          icon: <LayoutDashboard className="h-5 w-5" />,
-          path: "/dashboard",
-        },
-      ],
-    },
-    {
-      title: "Office",
-      icon: <Building className="h-4 w-4" />,
-      items: [
-        {
-          id: "user",
-          name: "User",
-          icon: <User className="h-5 w-5" />,
-          path: "/users",
-          roles: ["Admin", "SuperAdmin"],
-        },
-        {
-          id: "department",
-          name: "Department",
-          icon: <Building className="h-5 w-5" />,
-          path: "/department",
-          roles: ["Admin", "SuperAdmin"],
-        },
-        {
-          id: "holidays",
-          name: "Holidays",
-          icon: <CalendarDays className="h-5 w-5" />,
-          path: "/holidays",
-        },
-        {
-          id: "payroll",
-          name: "Payroll",
-          icon: <Wallet className="h-5 w-5" />,
-          path: "/payroll",
-          roles: ["Admin", "SuperAdmin"],
-        },
-        {
-          id: "recruitment",
-          name: "Recruitment",
-          icon: <UserPlus className="h-5 w-5" />,
-          path: "/recruitment",
-          roles: ["Admin", "SuperAdmin"],
-        },
-        {
-          id: "shifts",
-          name: "Shifts",
-          icon: <Clock className="h-5 w-5" />,
-          path: "/shifts",
-          roles: ["Admin", "SuperAdmin", "HR"],
-        },
-        {
-          id: "team",
-          name: "Team",
-          icon: <Group className="h-5 w-5" />,
-          path: "/team",
-          roles: ["Admin", "SuperAdmin"],
-        },
-        {
-          id: "accounts",
-          name: "Account",
-          icon: <BadgeIndianRupee className="h-5 w-5" />,
-          path: "/accounts",
-          roles: ["Admin", "SuperAdmin"],
-        },
-      ],
-    },
-    {
-      title: "Employees",
-      icon: <Users className="h-4 w-4" />,
-      items: [
-        {
-          id: "employees",
-          name: "Employees",
-          icon: <Users className="h-5 w-5" />,
-          path: "/employees",
-          roles: ["Admin", "SuperAdmin"],
-        },
-        {
-          id: "statistics",
-          name: "Statistics",
-          icon: <BarChart3 className="h-5 w-5" />,
-          path: "/statistics",
-          roles: ["Admin", "SuperAdmin"],
-        },
-        {
-          id: "employee-tracking",
-          name: "Employee Tracking",
-          icon: <MapPin className="h-5 w-5" />,
-          path: "/employee-tracking",
-          roles: ["Admin", "SuperAdmin"],
-        },
-        {
-          id: "activities",
-          name: "Activities",
-          icon: <Activity className="h-5 w-5" />,
-          path: "/activities",
-          roles: ["Employee", "Admin", "SuperAdmin"],
-        },
-        {
-          id: "events",
-          name: "Events",
-          icon: <CalendarCheck className="h-5 w-5" />,
-          path: "/events",
-        },
-        {
-          id: "reports",
-          name: "Reports",
-          icon: <BarChart3 className="h-5 w-5" />,
-          path: "/reports",
-        },
-        {
-          id: "gallery",
-          name: "Gallery",
-          icon: <Image className="h-5 w-5" />,
-          path: "/gallery",
-          roles: ["Admin", "SuperAdmin"],
-        },
-        {
-          id: "attendance",
-          name: "Attendance",
-          icon: <Clock className="h-5 w-5" />,
-          path: "/attendance",
-        },
-        {
-          id: "attendance-regularization",
-          name: "Regularization",
-          icon: <CalendarX2 className="h-5 w-5" />,
-          path: "/attendance-regularization",
-        },
-        {
-          id: "leave",
-          name: "Leave Management",
-          icon: <CalendarRange className="h-5 w-5" />,
-          path: "/leave",
-        },
-        {
-          id: "performance",
-          name: "Performance",
-          icon: <BarChart3 className="h-5 w-5" />,
-          path: "/performance",
-          roles: ["Admin", "SuperAdmin"],
-        },
-      ],
-    },
-    {
-      title: "Projects",
-      icon: <Briefcase className="h-4 w-4" />,
-      items: [
-        {
-          id: "client",
-          name: "Client",
-          icon: <Handshake className="h-5 w-5" />,
-          path: "/client",
-          roles: ["Admin", "SuperAdmin"],
-        },
-        {
-          id: "project",
-          name: "Project",
-          icon: <FolderKanban className="h-5 w-5" />,
-          path: "/project",
-          roles: ["Admin", "SuperAdmin"],
-        },
-        {
-          id: "ticket",
-          name: "Ticket",
-          icon: <Ticket className="h-5 w-5" />,
-          path: "/tickets",
-        },
-        {
-          id: "todo",
-          name: "Todo",
-          icon: <ListTodo className="h-5 w-5" />,
-          path: "/todo",
-          roles: ["Employee", "Admin", "SuperAdmin"],
-        },
-        {
-          id: "link",
-          name: "Link",
-          icon: <Link className="h-5 w-5" />,
-          path: "/link",
-          roles: ["Admin", "SuperAdmin"],
-        },
-      ],
-    },
-    {
-      title: "Learning",
-      icon: <GraduationCap className="h-4 w-4" />,
-      items: [
-        {
-          id: "learn",
-          name: "Learning",
-          icon: <BadgeCheck className="h-5 w-5" />,
-          path: "/learn",
-          roles: ["Admin", "SuperAdmin", "Employee"],
-        },
-        {
-          id: "learning",
-          name: "Admin Panel",
-          icon: <Lightbulb className="h-5 w-5" />,
-          path: "/learning",
-          roles: ["Admin", "SuperAdmin"],
-        },
-        {
-          id: "certificate-verification",
-          name: "Verification",
-          icon: <BadgeCheck className="h-5 w-5" />,
-          path: "/certificate-verification",
-          roles: ["Admin", "SuperAdmin"],
-        },
-        {
-          id: "quiz",
-          name: "My Quiz",
-          icon: <HelpCircle className="h-5 w-5" />,
-          path: "/quiz",
-          roles: ["Employee"],
-        },
-        {
-          id: "quiz-admin",
-          name: "Quiz Admin",
-          icon: <HelpCircle className="h-5 w-5" />,
-          path: "/quiz-admin",
-          roles: ["Admin", "SuperAdmin"],
-        },
-      ],
-    },
-    {
-      title: "More",
-      icon: <MessageSquareMore className="h-4 w-4" />,
-      items: [
-        {
-          id: "chat",
-          name: "Chat",
-          icon: <MessageSquareMore className="h-5 w-5" />,
-          path: "/chat",
-          roles: ["Admin", "SuperAdmin", "Employee"],
-        },
-        {
-          id: "blog",
-          name: "Blog",
-          icon: <Rss className="h-5 w-5" />,
-          path: "/blog",
-          roles: ["Admin", "SuperAdmin", "Employee"],
-        },
-        {
-          id: "add-blog",
-          name: "Add Blog",
-          icon: <Rss className="h-5 w-5" />,
-          path: "/blog-admin",
-          roles: ["Admin", "SuperAdmin"],
-        },
-      ],
-    },
-    {
-      title: "Meetings",
-      icon: <Video className="h-4 w-4" />,
-      items: [
-        {
-          id: "meetings-dashboard",
-          name: "Meetings",
-          icon: <UsersRound className="h-5 w-5" />,
-          path: "/meetings",
-          roles: ["Admin", "SuperAdmin", "Employee", "HR", "Manager"],
-        },
-        {
-          id: "meetings-history",
-          name: "Meeting History",
-          icon: <UsersRound className="h-5 w-5" />,
-          path: "/meetings/history",
-          roles: ["Admin", "SuperAdmin", "Employee", "HR", "Manager"],
-        },
-      ],
-    },
-  ];
-
-  // -------------------------
   // ROLE-BASED FILTER
   // -------------------------
-  const filteredSections = sections.map((section) => ({
-    ...section,
-    items: section.items.filter(
-      (item) => !item.roles || item.roles.some((r) => r.toLowerCase() === role.toLowerCase())
-    ),
-  }));
+  const filteredSections = sidebarSections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter(
+        (item) => !item.roles || item.roles.some((r) => r.toLowerCase() === role.toLowerCase()),
+      ),
+    }))
+    .filter((section) => section.items.length > 0);
 
   const isSectionOpen = (title: string) => openSections[title] ?? true;
 
@@ -396,14 +79,12 @@ export default function RightSidebar() {
   // Always reveal the section that owns the current page (handles direct links
   // and navigation from elsewhere while a section is collapsed).
   useEffect(() => {
-    const activeSection = filteredSections.find((section) =>
-      section.items.some((item) => item.path === location.pathname)
+    const activeSection = sidebarSections.find((section) =>
+      section.items.some((item) => item.path === location.pathname),
     );
     if (!activeSection) return;
     setOpenSections((prev) =>
-      prev[activeSection.title] === false
-        ? { ...prev, [activeSection.title]: true }
-        : prev
+      prev[activeSection.title] === false ? { ...prev, [activeSection.title]: true } : prev,
     );
   }, [location.pathname]);
 
@@ -412,11 +93,53 @@ export default function RightSidebar() {
     if (isMobile) closeMobile();
   };
 
+  const openSettings = () => {
+    setIsSettingsOpen(true);
+    if (isMobile) closeMobile();
+  };
+
+  const mobileItems: Array<{
+    label: string;
+    icon: typeof LayoutDashboard;
+    tone: SidebarTone;
+    active: boolean;
+    onClick: () => void;
+  }> = [
+    {
+      label: "Menu",
+      icon: Menu,
+      tone: "indigo",
+      active: false,
+      onClick: () => setOpenMobile(true),
+    },
+    {
+      label: "Dashboard",
+      icon: LayoutDashboard,
+      tone: "violet",
+      active: location.pathname === "/dashboard",
+      onClick: () => navigate("/dashboard"),
+    },
+    {
+      label: "Events",
+      icon: Calendar,
+      tone: "blue",
+      active: location.pathname === "/events",
+      onClick: () => navigate("/events"),
+    },
+    {
+      label: "Settings",
+      icon: settingsIcon,
+      tone: settingsTone,
+      active: isSettingsOpen,
+      onClick: openSettings,
+    },
+  ];
+
   return (
     <>
       <Sidebar collapsible="icon" className="border-r border-sidebar-border">
-        <SidebarHeader className="border-b border-sidebar-border px-3 py-3">
-          <div className="flex h-10 items-center overflow-hidden">
+        <SidebarHeader className="border-b border-slate-200/80 !px-4 !py-4 dark:border-slate-800 group-data-[collapsible=icon]:!px-2">
+          <div className="flex h-10 items-center overflow-hidden rounded-xl bg-gradient-to-r from-indigo-50/80 via-white to-white px-1 dark:from-indigo-500/10 dark:via-transparent dark:to-transparent group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:bg-none group-data-[collapsible=icon]:px-0">
             <img
               src="/logo/logo.png"
               alt="SoSapient HRMS"
@@ -425,74 +148,130 @@ export default function RightSidebar() {
           </div>
         </SidebarHeader>
 
-        <SidebarContent className="gap-0 px-1 py-2">
-          {filteredSections.map((section) => {
+        <SidebarContent className="!gap-0 !px-2 !py-3">
+          {filteredSections.map((section, index) => {
             const open = isSectionOpen(section.title);
             const showItems = isIconCollapsed || open;
+            const sectionId = `sidebar-section-${section.title
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")}`;
 
             return (
-              <SidebarGroup key={section.title} className="py-1">
-                <SidebarGroupLabel asChild>
-                  <button
-                    type="button"
-                    onClick={() => toggleSection(section.title)}
-                    aria-expanded={open}
-                    className="w-full justify-between text-[11px] font-semibold uppercase tracking-wider text-gray-500 hover:bg-gray-100 hover:text-gray-700"
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      {section.icon}
-                      <span className="truncate">{section.title}</span>
-                    </span>
-                    <ChevronDown
-                      className={`h-4 w-4 shrink-0 text-gray-400 transition-transform duration-200 ${
-                        open ? "rotate-0" : "-rotate-90"
-                      }`}
-                    />
-                  </button>
-                </SidebarGroupLabel>
-
-                {showItems && (
-                  <SidebarMenu className="gap-0.5">
-                    {section.items.map((item) => {
-                      const active = location.pathname === item.path;
-                      return (
-                        <SidebarMenuItem key={item.id}>
-                          <SidebarMenuButton
-                            isActive={active}
-                            tooltip={item.name}
-                            onClick={() => handleNavigate(item.path)}
-                            className={`h-9 rounded-lg px-2.5 text-sm ${
-                              active
-                                ? "bg-blue-50 text-blue-600 hover:bg-blue-50 hover:text-blue-600"
-                                : "text-gray-700 hover:bg-gray-100 hover:text-gray-900"
-                            }`}
-                          >
-                            {item.icon}
-                            <span className="truncate">{item.name}</span>
-                          </SidebarMenuButton>
-                        </SidebarMenuItem>
-                      );
-                    })}
-                  </SidebarMenu>
+              <div key={section.title} className="contents">
+                {index > 0 && (
+                  <div
+                    aria-hidden="true"
+                    className="mx-2 my-1.5 h-px shrink-0 bg-slate-200/70 dark:bg-slate-800 group-data-[collapsible=icon]:mx-1"
+                  />
                 )}
-              </SidebarGroup>
+
+                <SidebarGroup className="min-w-0 p-0 py-0.5">
+                  <SidebarGroupLabel
+                    asChild
+                    className="!h-8 !px-1.5 !py-0 !text-[11px] !font-semibold !uppercase !tracking-[0.12em] !text-slate-500"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleSection(section.title)}
+                      aria-expanded={open}
+                      aria-controls={sectionId}
+                      className="group/section flex h-8 w-full items-center justify-between gap-2 rounded-lg text-left text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-200"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <SidebarIcon icon={section.icon} tone={section.tone} size="sm" />
+                        <span className="truncate">{section.title}</span>
+                      </span>
+                      <ChevronDown
+                        aria-hidden="true"
+                        className={cn(
+                          "h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200 dark:text-slate-500",
+                          open ? "rotate-0" : "-rotate-90",
+                        )}
+                      />
+                    </button>
+                  </SidebarGroupLabel>
+
+                  {showItems && (
+                    <SidebarMenu id={sectionId} className="mt-1 gap-1">
+                      {section.items.map((item) => {
+                        const active = location.pathname === item.path;
+                        const tone = sidebarTones[item.tone];
+
+                        return (
+                          <SidebarMenuItem key={item.id}>
+                            <SidebarMenuButton
+                              isActive={active}
+                              tooltip={{
+                                children: item.name,
+                                side: "right",
+                                sideOffset: 10,
+                                className: tooltipStyle,
+                              }}
+                              onClick={() => handleNavigate(item.path)}
+                              aria-current={active ? "page" : undefined}
+                              className={cn(menuButtonBase, tone.hover, tone.active)}
+                            >
+                              <SidebarIcon
+                                icon={item.icon}
+                                tone={item.tone}
+                                active={active}
+                              />
+                              <span className="min-w-0 flex-1 truncate group-data-[collapsible=icon]:hidden">
+                                {item.name}
+                              </span>
+                              {active && (
+                                <i
+                                  aria-hidden="true"
+                                  className={cn(
+                                    "h-5 w-1 shrink-0 rounded-full group-data-[collapsible=icon]:hidden",
+                                    tone.indicator,
+                                  )}
+                                />
+                              )}
+                            </SidebarMenuButton>
+                          </SidebarMenuItem>
+                        );
+                      })}
+                    </SidebarMenu>
+                  )}
+                </SidebarGroup>
+              </div>
             );
           })}
         </SidebarContent>
 
-        <SidebarFooter className="border-t border-sidebar-border">
+        <SidebarFooter className="border-t border-slate-200/80 p-2 dark:border-slate-800">
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton
-                tooltip="Settings"
-                onClick={() => {
-                  setIsRightSidebarOpen(true);
-                  if (isMobile) closeMobile();
+                isActive={isSettingsOpen}
+                tooltip={{
+                  children: "Settings",
+                  side: "right",
+                  sideOffset: 10,
+                  className: tooltipStyle,
                 }}
-                className="h-9 rounded-lg px-2.5 text-gray-700 hover:bg-gray-100 hover:text-gray-900"
+                onClick={openSettings}
+                className={cn(
+                  menuButtonBase,
+                  sidebarTones[settingsTone].hover,
+                  sidebarTones[settingsTone].active,
+                )}
               >
-                <Settings className="h-5 w-5" />
-                <span>Settings</span>
+                <SidebarIcon
+                  icon={settingsIcon}
+                  tone={settingsTone}
+                  active={isSettingsOpen}
+                />
+                <span className="min-w-0 flex-1 truncate group-data-[collapsible=icon]:hidden">
+                  Settings
+                </span>
+                {isSettingsOpen && (
+                  <i
+                    aria-hidden="true"
+                    className="h-5 w-1 shrink-0 rounded-full bg-slate-500 group-data-[collapsible=icon]:hidden"
+                  />
+                )}
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>
@@ -502,31 +281,51 @@ export default function RightSidebar() {
       </Sidebar>
 
       {/* Mobile Bottom Nav */}
-      <nav className="fixed bottom-0 left-0 right-0 z-30 flex items-center justify-around border-t border-gray-200 bg-white px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:hidden">
-        <button onClick={() => setOpenMobile(true)} className="flex flex-col items-center text-gray-700">
-          <Menu className="h-5 w-5" />
-          <span className="text-xs">Menu</span>
-        </button>
-        <button onClick={() => navigate("/dashboard")} className="flex flex-col items-center text-gray-700">
-          <LayoutDashboard className="h-5 w-5" />
-          <span className="text-xs">Dashboard</span>
-        </button>
-        <button onClick={() => navigate("/events")} className="flex flex-col items-center text-gray-700">
-          <Calendar className="h-5 w-5" />
-          <span className="text-xs">Events</span>
-        </button>
-        <button onClick={() => setIsRightSidebarOpen(true)} className="flex flex-col items-center text-gray-700">
-          <Settings className="h-5 w-5" />
-          <span className="text-xs">Settings</span>
-        </button>
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200/80 bg-white/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 shadow-[0_-8px_24px_-18px_rgba(15,23,42,0.35)] backdrop-blur-md md:hidden dark:border-slate-800 dark:bg-slate-950/95"
+      >
+        <div className="mx-auto grid max-w-md grid-cols-4 gap-1">
+          {mobileItems.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              onClick={item.onClick}
+              aria-current={item.active ? "page" : undefined}
+              className={cn(
+                "relative flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50",
+                item.active
+                  ? "bg-slate-900/[0.04] text-slate-900 dark:bg-white/10 dark:text-white"
+                  : "text-slate-500 hover:bg-slate-50 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-200",
+              )}
+            >
+              {item.active && (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "absolute top-0.5 h-0.5 w-6 rounded-full",
+                    sidebarTones[item.tone].indicator,
+                  )}
+                />
+              )}
+              <SidebarIcon
+                icon={item.icon}
+                tone={item.tone}
+                size="sm"
+                active={item.active}
+              />
+              <span className="leading-none">{item.label}</span>
+            </button>
+          ))}
+        </div>
       </nav>
 
       <SettingsSidebar
-        isOpen={isRightSidebarOpen}
-        onClose={() => setIsRightSidebarOpen(false)}
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
         onNavigate={(path) => {
           navigate(path);
-          setIsRightSidebarOpen(false);
+          setIsSettingsOpen(false);
         }}
       />
     </>

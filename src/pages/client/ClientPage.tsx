@@ -1,9 +1,16 @@
+import { Handshake } from 'lucide-react';
 import ClientTable from '../../components/client/ClientTable';
+import PageHeader from '../../components/common/PageHeader';
 
 export default function ClientPage() {
   return (
-    <div className="p-6">
-      <h1 className="text-2xl font-bold text-gray-900 mb-6">Client Management</h1>
+    <div className="page-shell page-fade-in">
+      <PageHeader
+        title="Client Management"
+        description="Manage client accounts and contact details."
+        eyebrow="Projects"
+        icon={Handshake}
+      />
       <ClientTable />
     </div>
   );

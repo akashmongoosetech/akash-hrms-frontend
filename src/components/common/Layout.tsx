@@ -311,8 +311,9 @@ export default function Layout() {
         <SidebarProvider
           style={
             {
-              '--sidebar-width': '16rem',
+              '--sidebar-width': '17rem',
               '--sidebar-width-mobile': '18rem',
+              '--sidebar-width-icon': '4rem',
             } as React.CSSProperties
           }
         >

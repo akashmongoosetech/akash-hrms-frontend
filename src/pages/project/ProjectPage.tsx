@@ -1,9 +1,16 @@
+import { FolderKanban } from 'lucide-react';
 import ProjectTable from '../../components/project/ProjectTable';
+import PageHeader from '../../components/common/PageHeader';
 
 export default function ProjectPage() {
   return (
-    <div className="p-6">
-      <h1 className="text-2xl font-bold text-gray-900 mb-6">Project Management</h1>
+    <div className="page-shell page-fade-in">
+      <PageHeader
+        title="Project Management"
+        description="Track projects, clients and delivery status."
+        eyebrow="Projects"
+        icon={FolderKanban}
+      />
       <ProjectTable />
     </div>
   );

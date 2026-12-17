@@ -173,15 +173,21 @@ export const useMediasoup = ({
       setConsumers(new Map(consumersRef.current));
     });
 
-    console.info(`[mediasoup] consumed producer ${producerId} from participant ${producerParticipantId} kind=${params.kind} appKind=${producerAppData?.kind || 'camera'} trackMuted=${consumer.track.muted}`);
-    onConsumerRef.current?.(producerId, consumer, producerParticipantId, params.kind, producerAppData);
-
+    // Resume the consumer BEFORE notifying onConsumer so the track is
+    // already unmuted when it is attached to a <video> element. Without
+    // this, the remote participant's video appears black because the
+    // consumer starts paused and resume() races with track attachment.
     try {
       await emitWithAck('mediasoup:resumeConsumer', { consumerId: consumer.id });
     } catch {
       // Older servers may not require the explicit resume round-trip.
     }
     await consumer.resume();
+    consumer.track.enabled = true;
+
+    console.info(`[mediasoup] consumed producer ${producerId} from participant ${producerParticipantId} kind=${params.kind} appKind=${producerAppData?.kind || 'camera'} trackMuted=${consumer.track.muted}`);
+    onConsumerRef.current?.(producerId, consumer, producerParticipantId, params.kind, producerAppData);
+
     return consumer;
   }, [emitWithAck]);
 

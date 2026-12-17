@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import React from 'react';
+import { AlertTriangle, Trash2 } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import toast from 'react-hot-toast';
 
@@ -29,19 +29,29 @@ export default function DeleteModal({ isOpen, onClose, onConfirm, title, message
   };
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg p-6 w-full max-w-md">
-        <div className="flex items-center space-x-3 mb-4">
-          <Trash2 className="h-6 w-6 text-red-600" />
-          <h3 className="text-lg font-semibold text-gray-900">{title}</h3>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="delete-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm animate-in fade-in duration-150"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !loading) onClose();
+      }}
+    >
+      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-border/70 bg-card shadow-large animate-in zoom-in-95 duration-150">
+        <div className="flex items-start gap-4 p-6">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+            <Trash2 className="h-5 w-5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h3 id="delete-modal-title" className="text-base font-semibold tracking-tight text-foreground">
+              {title}
+            </h3>
+            <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{message}</p>
+          </div>
         </div>
-        <p className="text-gray-700 mb-6">{message}</p>
-        <div className="flex justify-end space-x-3">
-          <Button
-            onClick={onClose}
-            variant="outline"
-            disabled={loading}
-          >
+        <div className="flex items-center justify-end gap-2 border-t border-border/60 bg-muted/30 px-6 py-4">
+          <Button onClick={onClose} variant="outline" disabled={loading}>
             Cancel
           </Button>
           <Button
@@ -50,6 +60,7 @@ export default function DeleteModal({ isOpen, onClose, onConfirm, title, message
             loading={loading}
             disabled={loading}
           >
+            <AlertTriangle className="h-4 w-4" />
             Delete
           </Button>
         </div>

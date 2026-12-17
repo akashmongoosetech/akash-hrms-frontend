@@ -158,7 +158,7 @@ export default function GalleryPage() {
 
   if (loading) {
     return (
-      <div className="p-6">
+      <div className="page-shell page-fade-in">
         <div className="flex items-center justify-center h-64">
           <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500"></div>
         </div>
@@ -167,7 +167,7 @@ export default function GalleryPage() {
   }
 
   return (
-    <div className="p-6">
+    <div className="page-shell page-fade-in">
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Gallery</h1>

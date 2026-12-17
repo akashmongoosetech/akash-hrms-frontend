@@ -338,7 +338,7 @@ export default function LinkPage() {
   ];
 
   return (
-    <div className="p-6">
+    <div className="page-shell page-fade-in">
       <h1 className="text-2xl font-bold text-gray-900 mb-6">Link</h1>
       <div className="mb-4">
         <div className="flex space-x-4 border-b">

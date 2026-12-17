@@ -51,7 +51,7 @@ export default function CoursesPage() {
   };
 
   return (
-    <div className="p-6">
+    <div className="page-shell page-fade-in">
       <CoursesAddEdit
         onAdd={handleAdd}
         onEdit={handleEdit}

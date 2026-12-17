@@ -113,6 +113,9 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
   const [punchInTime, setPunchInTime] = useState<Date | null>(null);
   const [elapsedTime, setElapsedTime] = useState("00:00:00");
   const [isOnBreak, setIsOnBreak] = useState(false);
+  const [headerDark, setHeaderDark] = useState(
+    () => localStorage.getItem("hrms-header-dark") === "true"
+  );
   const [showReportModal, setShowReportModal] = useState(false);
   const [reportFormData, setReportFormData] = useState({
     description: '',
@@ -131,6 +134,18 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
   // name (unified + legacy). These sets make both paths idempotent.
   const toastedChatMessagesRef = useRef<Set<string>>(new Set());
   const processedNotificationIdsRef = useRef<Set<string>>(new Set());
+
+  // Keep the top bar in sync with the "Header dark" switch in Settings.
+  useEffect(() => {
+    const syncHeaderTheme = () =>
+      setHeaderDark(localStorage.getItem("hrms-header-dark") === "true");
+    window.addEventListener("hrms:header-dark", syncHeaderTheme);
+    window.addEventListener("storage", syncHeaderTheme);
+    return () => {
+      window.removeEventListener("hrms:header-dark", syncHeaderTheme);
+      window.removeEventListener("storage", syncHeaderTheme);
+    };
+  }, []);
 
   // Load notifications from API only (fully dynamic)
   useEffect(() => {
@@ -738,8 +753,13 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
   };
 
   return (
-    <header className="bg-white shadow-sm border-b border-gray-200">
-      <div className="px-4 py-3 sm:px-6 sm:py-4">
+    <header
+      className={`sticky top-0 z-30 border-b backdrop-blur-md transition-colors ${headerDark
+        ? "border-slate-800 bg-slate-900/95"
+        : "border-border/70 bg-white/90"
+        }`}
+    >
+      <div className="px-3 py-2.5 sm:px-6 sm:py-3">
         <div className="flex items-center justify-between">
           <div className="flex min-w-0 items-center space-x-2 sm:space-x-4">
             <button
@@ -747,7 +767,10 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
               onClick={onToggleSidebar}
               aria-label="Toggle sidebar"
               aria-controls="app-sidebar"
-              className="shrink-0 rounded-lg p-2 text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900"
+              className={`shrink-0 rounded-lg p-2 transition-colors ${headerDark
+                ? "text-slate-300 hover:bg-slate-800 hover:text-white"
+                : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                }`}
             >
               <Menu className="h-5 w-5" />
             </button>
@@ -793,7 +816,10 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
               {/* Notification Button */}
               <button
                 onClick={toggleNotifications}
-                className="relative p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
+                className={`relative p-2 rounded-lg transition-colors ${headerDark
+                  ? "text-slate-300 hover:text-white hover:bg-slate-800"
+                  : "text-gray-600 hover:text-gray-900 hover:bg-gray-100"
+                  }`}
               >
                 <Bell className="h-6 w-6" />
                 {unreadCount > 0 && (
@@ -806,7 +832,7 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
               {/* Dropdown Menu */}
               {notificationsOpen && (
                 <div
-                  className="absolute right-0 mt-3 w-80 max-w-[90vw] sm:w-72 bg-white border border-gray-200 rounded-lg shadow-xl z-50 animate-slide-down"
+                  className="absolute right-0 z-50 mt-3 w-80 max-w-[90vw] overflow-hidden rounded-xl border border-border/70 bg-card text-card-foreground shadow-large animate-in fade-in slide-in-from-top-1 duration-150 sm:w-80"
                 >
                   {/* Header */}
                   <div className="p-4 border-b border-gray-200 flex items-center justify-between gap-3">
@@ -895,7 +921,10 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
             <div className="relative" ref={dropdownRef}>
               <button
                 onClick={toggleDropdown}
-                className="flex items-center space-x-3 p-2 rounded-lg hover:bg-gray-100 transition-colors"
+                className={`flex items-center space-x-3 p-2 rounded-lg transition-colors ${headerDark
+                  ? "hover:bg-slate-800"
+                  : "hover:bg-gray-100"
+                  }`}
               >
                 <Avatar className="w-8 h-8">
                   <AvatarImage src={userPhoto} alt="Profile" onError={(e) => { e.currentTarget.src = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRaAsJaTD22xdCgfrjTCJzLQmODiZ-tYaXisA&s"; }} />
@@ -909,11 +938,11 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
                   </p>
                   <p className="text-xs text-gray-500">{role}</p>
                 </div> */}
-                <ChevronDown className="h-4 w-4 text-gray-500" />
+                <ChevronDown className={`h-4 w-4 ${headerDark ? "text-slate-400" : "text-gray-500"}`} />
               </button>
 
               {dropdownOpen && (
-                <div className="absolute right-0 mt-2 w-64 bg-white border border-gray-200 rounded-lg shadow-lg z-50">
+                <div className="absolute right-0 z-50 mt-2 w-64 overflow-hidden rounded-xl border border-border/70 bg-card text-card-foreground shadow-large animate-in fade-in slide-in-from-top-1 duration-150">
                   <div className="p-4 border-b border-gray-200">
                     <div className="flex items-center space-x-3">
                       <div className="text-left">
@@ -977,15 +1006,16 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
 
       {/* Daily Report Modal for Punch Out */}
       {showReportModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex justify-between items-center mb-6">
-              <h2 className="text-xl font-bold text-gray-900">Add Daily Report</h2>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm animate-in fade-in duration-150">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border/70 bg-card p-6 shadow-large animate-in zoom-in-95 duration-150">
+            <div className="mb-6 flex items-center justify-between">
+              <h2 className="text-lg font-semibold tracking-tight text-foreground">Add Daily Report</h2>
               <button
                 onClick={() => setShowReportModal(false)}
-                className="text-gray-500 hover:text-gray-700"
+                className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                aria-label="Close"
               >
-                <X size={24} />
+                <X className="h-5 w-5" />
               </button>
             </div>
 
@@ -1077,18 +1107,18 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
                 </div>
               </div>
 
-              <div className="flex justify-end space-x-4 pt-4">
+              <div className="flex justify-end gap-2 border-t border-border/60 pt-4">
                 <button
                   type="button"
                   onClick={() => setShowReportModal(false)}
-                  className="px-6 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50"
+                  className="rounded-lg border border-border bg-card px-5 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={reportLoading || !reportFormData.description.trim()}
-                  className="px-6 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="rounded-lg bg-primary px-5 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {reportLoading ? 'Submitting...' : 'Submit Report'}
                 </button>

@@ -29,10 +29,10 @@ const AdminPage: React.FC = () => {
   };
 
   return (
-    <div className="p-6 bg-gray-50 min-h-screen">
+    <div className="page-shell page-fade-in">
       {/* Header */}
       <div className="mb-6">
-        <Card className="p-6">
+        <Card className="page-shell page-fade-in">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div>
               <h1 className="text-2xl font-bold text-gray-900">Admin Panel</h1>
