@@ -33,6 +33,7 @@ import Toaster from '@/components/common/Toaster';
 import API from '../../utils/api';
 import { format } from 'date-fns';
 import { useWebRTC } from '../../hooks/useWebRTC';
+import type { IceServersInput } from '../../hooks/usePeerConnections';
 import { ChatPanel } from './ChatPanel';
 import { ParticipantsPanel } from './ParticipantsPanel';
 import { SettingsPanel } from './SettingsPanel';
@@ -61,7 +62,7 @@ interface MeetingRoomProps {
   meeting: any;
   participant: any;
   participantToken: string;
-  iceServers: RTCIceServer[];
+  iceServers: IceServersInput;
   mediaPrefs?: { micEnabled: boolean; cameraEnabled: boolean };
 }
 

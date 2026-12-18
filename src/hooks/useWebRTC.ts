@@ -7,7 +7,7 @@ import {
 import type { Socket } from 'socket.io-client';
 import { useLocalMedia } from './useLocalMedia';
 import { useScreenShare } from './useScreenShare';
-import { usePeerConnections } from './usePeerConnections';
+import { usePeerConnections, type IceServersInput } from './usePeerConnections';
 
 export interface WebRTCParticipant {
   participantId: string;
@@ -27,7 +27,7 @@ export interface UseWebRTCOptions {
   socket: Socket | null;
   localParticipantId: string;
   localParticipant: WebRTCParticipant;
-  iceServers: RTCIceServer[];
+  iceServers: IceServersInput;
   maxVideoPublishers?: number;
   onPeerStateChange?: (participantId: string, state: any) => void;
   onError?: (participantId: string, error: string) => void;
@@ -192,17 +192,19 @@ export function useWebRTC(options: UseWebRTCOptions): UseWebRTCReturn {
 
   // Refs
   const screenShareActiveRef = useRef(false);
-  const localStreamRef = useRef<MediaStream | null>(localStream);
+  const lastLocalStream = useRef<MediaStream | null>(null);
+  const peerConnectionsRef = useRef<Map<string, any>>(new Map());
 
-  // Sync localStream ref
+  // Keep peerConnectionsRef in sync
   useEffect(() => {
-    localStreamRef.current = localStream;
-  }, [localStream]);
+    peerConnectionsRef.current = peerConnections;
+  }, [peerConnections]);
 
   // When local stream changes, update all peer connections
   useEffect(() => {
-    if (localStream) {
+    if (localStream && localStream !== lastLocalStream.current) {
       updateLocalStream(localStream);
+      lastLocalStream.current = localStream;
     }
   }, [localStream, updateLocalStream]);
 
@@ -214,7 +216,7 @@ export function useWebRTC(options: UseWebRTCOptions): UseWebRTCReturn {
         addTrackToAll(videoTrack, screenStream);
         screenShareActiveRef.current = true;
         // Signal renegotiation to all peers so they receive the new screen share track
-        peerConnections.forEach((_, participantId) => {
+        peerConnectionsRef.current.forEach((_, participantId) => {
           signalNegotiation(participantId, true);
         });
         // Update local participant's screen share state
@@ -232,7 +234,7 @@ export function useWebRTC(options: UseWebRTCOptions): UseWebRTCReturn {
       removeTrackFromAll('video');
       screenShareActiveRef.current = false;
       // Signal renegotiation to all peers so they know screen share ended
-      peerConnections.forEach((_, participantId) => {
+      peerConnectionsRef.current.forEach((_, participantId) => {
         signalNegotiation(participantId, true);
       });
       // Update local participant's screen share state
@@ -245,7 +247,7 @@ export function useWebRTC(options: UseWebRTCOptions): UseWebRTCReturn {
         return next;
       });
     }
-  }, [screenStream, addTrackToAll, removeTrackFromAll, peerConnections, signalNegotiation, localParticipantId]);
+  }, [screenStream, addTrackToAll, removeTrackFromAll, signalNegotiation, localParticipantId]);
 
   // Start local media (camera + mic)
   const startLocalMedia = useCallback(
@@ -259,34 +261,34 @@ export function useWebRTC(options: UseWebRTCOptions): UseWebRTCReturn {
   const toggleAudio = useCallback(
     (enabled: boolean) => {
       toggleAudioRaw(enabled);
-      // Signal renegotiation if we have a local stream
+      // Signal renegotiation if we have a local stream (don't force offerer - just track enable/disable)
       if (localStream) {
         const audioTrack = localStream.getAudioTracks()[0];
         if (audioTrack) {
-          peerConnections.forEach((_, participantId) => {
-            signalNegotiation(participantId, true);
+          peerConnectionsRef.current.forEach((_, participantId) => {
+            signalNegotiation(participantId, false);
           });
         }
       }
     },
-    [localStream, toggleAudioRaw, peerConnections, signalNegotiation]
+    [localStream, toggleAudioRaw, signalNegotiation]
   );
 
   // Toggle video
   const toggleVideo = useCallback(
     (enabled: boolean) => {
       toggleVideoRaw(enabled);
-      // Signal renegotiation if we have a local stream
+      // Signal renegotiation if we have a local stream (don't force offerer - just track enable/disable)
       if (localStream) {
         const videoTrack = localStream.getVideoTracks()[0];
         if (videoTrack) {
-          peerConnections.forEach((_, participantId) => {
-            signalNegotiation(participantId, true);
+          peerConnectionsRef.current.forEach((_, participantId) => {
+            signalNegotiation(participantId, false);
           });
         }
       }
     },
-    [toggleVideoRaw, localStream, peerConnections, signalNegotiation]
+    [toggleVideoRaw, localStream, signalNegotiation]
   );
 
   // Start screen sharing
@@ -329,9 +331,16 @@ export function useWebRTC(options: UseWebRTCOptions): UseWebRTCReturn {
       const pc = getOrCreatePeerConnection(participant.participantId);
       // Enable auto ICE restart for this connection
       enableAutoIceRestart(participant.participantId);
-      // The offer will be created when local media is ready or when we explicitly negotiate
+      // If we have a local stream, add tracks to the new peer connection and negotiate
+      if (localStream) {
+        localStream.getTracks().forEach((track) => {
+          pc.addTrack(track, localStream);
+        });
+        // Signal negotiation for this new connection
+        signalNegotiation(participant.participantId, true);
+      }
     },
-    [getOrCreatePeerConnection, enableAutoIceRestart]
+    [getOrCreatePeerConnection, enableAutoIceRestart, localStream, signalNegotiation]
   );
 
   // Remove remote participant

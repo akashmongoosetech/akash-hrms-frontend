@@ -16,16 +16,20 @@ export interface PeerConnectionState {
   hasRemoteAudio: boolean;
 }
 
+// Backend returns { iceServers: RTCIceServer[], credentialMode, ttlSeconds, expiresAt }
+  // but we only need the iceServers array. Accept both formats for flexibility.
+  export type IceServersInput = RTCIceServer[] | { iceServers: RTCIceServer[] } | null | undefined;
+
 export interface UsePeerConnectionsOptions {
-  socket: Socket | null;
-  localStream: MediaStream | null;
-  iceServers: RTCIceServer[];
-  participantId: string;
-  onRemoteTrack?: (participantId: string, track: MediaStreamTrack, stream: MediaStream) => void;
-  onRemoteStreamRemoved?: (participantId: string) => void;
-  onConnectionStateChange?: (participantId: string, state: PeerConnectionState) => void;
-  onError?: (participantId: string, error: string) => void;
-}
+    socket: Socket | null;
+    localStream: MediaStream | null;
+    iceServers: IceServersInput;
+    participantId: string;
+    onRemoteTrack?: (participantId: string, track: MediaStreamTrack, stream: MediaStream) => void;
+    onRemoteStreamRemoved?: (participantId: string) => void;
+    onConnectionStateChange?: (participantId: string, state: PeerConnectionState) => void;
+    onError?: (participantId: string, error: string) => void;
+  }
 
 export function usePeerConnections(options: UsePeerConnectionsOptions) {
   const {
@@ -42,15 +46,26 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
   const [peers, setPeers] = useState<Map<string, RTCPeerConnection>>(new Map());
   const [peerStates, setPeerStates] = useState<Map<string, PeerConnectionState>>(new Map());
 
+  // Helper to extract iceServers array from either an array or the full backend response object
+  const normalizeIceServers = useCallback((servers: RTCIceServer[] | { iceServers: RTCIceServer[] } | null | undefined): RTCIceServer[] => {
+    if (!servers) return [{ urls: ['stun:stun.l.google.com:19302'] }];
+    if (Array.isArray(servers)) return servers;
+    if (servers && typeof servers === 'object' && 'iceServers' in servers && Array.isArray(servers.iceServers)) {
+      return servers.iceServers;
+    }
+    return [{ urls: ['stun:stun.l.google.com:19302'] }];
+  }, []);
+
   // Refs for current state (avoid stale closures in callbacks)
   const localStreamRef = useRef<MediaStream | null>(localStream);
-  const iceServersRef = useRef<RTCIceServer[]>(iceServers);
+  const iceServersRef = useRef<RTCIceServer[]>(normalizeIceServers(iceServers));
   const pendingCandidatesRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const negotiatingRef = useRef<Map<string, boolean>>(new Map());
   const needNegotiationRef = useRef<Set<string>>(new Set());
   const isOffererRef = useRef<Set<string>>(new Set());
   const isMakingOfferRef = useRef<Set<string>>(new Set());
   const ignoreOfferRef = useRef<Set<string>>(new Set());
+  const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
 
   // Update refs when props change
   useEffect(() => {
@@ -58,13 +73,21 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
   }, [localStream]);
 
   useEffect(() => {
-    iceServersRef.current = iceServers;
-  }, [iceServers]);
+    iceServersRef.current = normalizeIceServers(iceServers);
+  }, [iceServers, normalizeIceServers]);
+
+  // Keep peersRef in sync with peers state
+  useEffect(() => {
+    peersRef.current = peers;
+  }, [peers]);
 
   // Create RTCPeerConnection config
   const getPCConfig = useCallback((): RTCConfiguration => {
+    // Defensive: ensure iceServers is always an iterable array
+    const servers = iceServersRef.current;
+    const normalizedServers = Array.isArray(servers) ? servers : [{ urls: ['stun:stun.l.google.com:19302'] }];
     return {
-      iceServers: iceServersRef.current,
+      iceServers: normalizedServers,
       iceCandidatePoolSize: 10,
       bundlePolicy: 'balanced',
       rtcpMuxPolicy: 'require',
@@ -74,7 +97,7 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
   // Get or create a peer connection for a participant
   const getOrCreatePeerConnection = useCallback(
     (remoteParticipantId: string): RTCPeerConnection => {
-      const existing = peers.get(remoteParticipantId);
+      const existing = peersRef.current.get(remoteParticipantId);
       if (existing) return existing;
 
       const pc = new RTCPeerConnection(getPCConfig());
@@ -82,9 +105,12 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
       // Add local tracks to the peer connection
       const localStream = localStreamRef.current;
       if (localStream) {
+        console.log(`[peer] Adding local tracks to new connection for ${remoteParticipantId}`);
         localStream.getTracks().forEach((track) => {
           pc.addTrack(track, localStream);
         });
+      } else {
+        console.log(`[peer] No local stream available yet for ${remoteParticipantId}, will add when stream is ready`);
       }
 
       // ICE candidate gathering
@@ -99,6 +125,7 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
 
       // Connection state change
       pc.onconnectionstatechange = () => {
+        console.log(`[peer] connectionstatechange with ${remoteParticipantId}: ${pc.connectionState}`);
         setPeerStates((prev) => {
           const next = new Map(prev);
           next.set(remoteParticipantId, {
@@ -133,6 +160,7 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
 
       // ICE connection state change
       pc.oniceconnectionstatechange = () => {
+        console.log(`[peer] iceconnectionstatechange with ${remoteParticipantId}: ${pc.iceConnectionState}`);
         setPeerStates((prev) => {
           const next = new Map(prev);
           next.set(remoteParticipantId, {
@@ -176,6 +204,8 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
         const track = event.track;
         const remoteStream = event.streams[0] || new MediaStream([track]);
 
+        console.log(`[peer] ontrack from ${remoteParticipantId}: ${track.kind} track received`);
+
         setPeerStates((prev) => {
           const next = new Map(prev);
           const current = next.get(remoteParticipantId) || {
@@ -197,6 +227,7 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
 
         // Handle track removal
         track.addEventListener('ended', () => {
+          console.log(`[peer] track ended from ${remoteParticipantId}: ${track.kind}`);
           setPeerStates((prev) => {
             const next = new Map(prev);
             const current = next.get(remoteParticipantId) || {
@@ -246,7 +277,7 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
   // Remove a peer connection
   const removePeerConnection = useCallback(
     (remoteParticipantId: string) => {
-      const pc = peers.get(remoteParticipantId);
+      const pc = peersRef.current.get(remoteParticipantId);
       if (pc) {
         pc.close();
       }
@@ -270,7 +301,7 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
 
   // Close all peer connections
   const closeAll = useCallback(() => {
-    peers.forEach((pc, participantId) => {
+    peersRef.current.forEach((pc, participantId) => {
       pc.close();
       setPeerStates((prev) => {
         const next = new Map(prev);
@@ -283,7 +314,7 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
     negotiatingRef.current.clear();
     needNegotiationRef.current.clear();
     isOffererRef.current.clear();
-  }, [peers]);
+  }, []);
 
   // Handle incoming offer (perfect negotiation pattern)
   const handleOffer = useCallback(
@@ -329,7 +360,7 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
   // Handle incoming answer
   const handleAnswer = useCallback(
     async (fromParticipantId: string, answer: RTCSessionDescriptionInit) => {
-      const pc = peers.get(fromParticipantId);
+      const pc = peersRef.current.get(fromParticipantId);
       if (!pc) {
         onError?.(fromParticipantId, 'No peer connection found for answer');
         return;
@@ -341,13 +372,13 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
         needNegotiationRef.current.delete(fromParticipantId);
       }
     },
-    [peers, onError]
+    [onError]
   );
 
   // Handle incoming ICE candidate
   const handleIceCandidate = useCallback(
     async (fromParticipantId: string, candidate: RTCIceCandidateInit) => {
-      const pc = peers.get(fromParticipantId);
+      const pc = peersRef.current.get(fromParticipantId);
       if (!pc) {
         // Peer connection not yet created, buffer the candidate
         const pending = pendingCandidatesRef.current.get(fromParticipantId) || [];
@@ -369,13 +400,13 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
         pendingCandidatesRef.current.set(fromParticipantId, pending);
       }
     },
-    [peers, onError]
+    [onError]
   );
 
   // Negotiate with a peer (perfect negotiation pattern)
   const negotiate = useCallback(
     async (remoteParticipantId: string, isOfferer: boolean = false) => {
-      const pc = peers.get(remoteParticipantId);
+      const pc = peersRef.current.get(remoteParticipantId);
       if (!pc) return;
 
       // Prevent concurrent negotiations
@@ -427,7 +458,7 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
         }
       }
     },
-    [peers, socket, onError]
+    [socket, onError]
   );
 
   // Signal that a peer connection needs renegotiation (e.g., track added/removed)
@@ -446,7 +477,7 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
   // Handle ICE restart
   const handleIceRestart = useCallback(
     async (fromParticipantId: string) => {
-      const pc = peers.get(fromParticipantId);
+      const pc = peersRef.current.get(fromParticipantId);
       if (!pc) return;
 
       try {
@@ -464,13 +495,13 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
         onError?.(fromParticipantId, err instanceof Error ? err.message : 'ICE restart failed');
       }
     },
-    [peers, socket, onError]
+    [socket, onError]
   );
 
   // Auto ICE restart on connection failure
   const enableAutoIceRestart = useCallback(
     (remoteParticipantId: string) => {
-      const pc = peers.get(remoteParticipantId);
+      const pc = peersRef.current.get(remoteParticipantId);
       if (!pc) return;
 
       const checkAndRestart = () => {
@@ -488,13 +519,13 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
       const interval = setInterval(checkAndRestart, 10000);
       return () => clearInterval(interval);
     },
-    [peers, handleIceRestart]
+    [handleIceRestart]
   );
 
   // Add a track to all peer connections (for local media changes)
   const addTrackToAll = useCallback(
     (track: MediaStreamTrack, stream: MediaStream) => {
-      peers.forEach((pc) => {
+      peersRef.current.forEach((pc) => {
         const sender = pc.getSenders().find((s) => s.track?.kind === track.kind);
         if (sender) {
           sender.replaceTrack(track);
@@ -503,13 +534,13 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
         }
       });
     },
-    [peers]
+    []
   );
 
   // Remove a track from all peer connections
   const removeTrackFromAll = useCallback(
     (trackKind: 'audio' | 'video') => {
-      peers.forEach((pc) => {
+      peersRef.current.forEach((pc) => {
         const senders = pc.getSenders().filter((s) => s.track?.kind === trackKind);
         senders.forEach((sender) => {
           try {
@@ -520,16 +551,17 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
         });
       });
     },
-    [peers]
+    []
   );
 
   // Update local stream on all peer connections
   const updateLocalStream = useCallback(
     (newStream: MediaStream | null) => {
       localStreamRef.current = newStream;
+      console.log(`[peer] updateLocalStream called, newStream=${!!newStream}, tracks=${newStream?.getTracks().length || 0}`);
 
       // Remove old tracks
-      peers.forEach((pc) => {
+      peersRef.current.forEach((pc, participantId) => {
         const senders = pc.getSenders();
         senders.forEach((sender) => {
           if (sender.track) {
@@ -549,12 +581,12 @@ export function usePeerConnections(options: UsePeerConnectionsOptions) {
         });
       }
 
-      // Signal renegotiation to all peers
-      peers.forEach((_, participantId) => {
-        signalNegotiation(participantId, true);
+      // Signal renegotiation to all peers (don't force offerer - let perfect negotiation handle it)
+      peersRef.current.forEach((_, participantId) => {
+        signalNegotiation(participantId, false);
       });
     },
-    [peers, addTrackToAll, signalNegotiation]
+    [addTrackToAll, signalNegotiation]
   );
 
   // Socket event listeners

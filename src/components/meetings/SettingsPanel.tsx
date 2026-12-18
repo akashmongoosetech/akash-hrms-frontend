@@ -136,7 +136,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <div>
               <Label htmlFor="micInput" className="text-meet-subtext">Input device</Label>
               <Select
-                value={audioInputDevice || undefined}
+                value={audioInputDevice || ''}
                 onValueChange={v => { setAudioInputDevice(v); onDevicesChange?.('audioinput', v); }}
               >
                 <SelectTrigger id="micInput" className="mt-1 min-h-11 bg-meet-elevated border-meet-divider text-white">
@@ -162,7 +162,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <div>
               <Label htmlFor="cameraInput" className="text-meet-subtext">Camera</Label>
               <Select
-                value={videoInputDevice || undefined}
+                value={videoInputDevice || ''}
                 onValueChange={v => { setVideoInputDevice(v); onDevicesChange?.('videoinput', v); }}
               >
                 <SelectTrigger id="cameraInput" className="mt-1 min-h-11 bg-meet-elevated border-meet-divider text-white">

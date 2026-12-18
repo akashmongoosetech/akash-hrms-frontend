@@ -77,12 +77,23 @@ const FALLBACK_ICE_SERVERS: RTCIceServer[] = [
   { urls: ['stun:stun.l.google.com:19302'] },
 ];
 
+// Helper to extract iceServers array from either an array or the full backend response object
+const normalizeIceServers = (servers: RTCIceServer[] | { iceServers: RTCIceServer[] } | null | undefined): RTCIceServer[] => {
+  if (!servers) return FALLBACK_ICE_SERVERS;
+  if (Array.isArray(servers)) return servers;
+  if (servers && typeof servers === 'object' && 'iceServers' in servers && Array.isArray(servers.iceServers)) {
+    return servers.iceServers;
+  }
+  return FALLBACK_ICE_SERVERS;
+};
+
 const fetchIceServers = async (): Promise<RTCIceServer[]> => {
   try {
     const response = await API.get('/chats/ice-servers');
     const servers = response.data?.iceServers;
-    if (Array.isArray(servers) && servers.length > 0) {
-      return servers as RTCIceServer[];
+    const normalized = normalizeIceServers(servers);
+    if (normalized.length > 0) {
+      return normalized;
     }
   } catch (error) {
     console.warn('Could not fetch ICE configuration; falling back to public STUN.', error);
@@ -338,8 +349,11 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const createPeerConnection = useCallback(() => {
+    // Defensive: ensure iceServers is always an iterable array
+    const servers = iceServersRef.current;
+    const normalizedServers = Array.isArray(servers) ? servers : FALLBACK_ICE_SERVERS;
     const pc = new RTCPeerConnection({
-      iceServers: FALLBACK_ICE_SERVERS, // replaced below by the fetched config
+      iceServers: normalizedServers,
     });
     return pc;
   }, []);
@@ -439,7 +453,11 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     clearDisconnectGraceTimer();
     clearIceRestartConfirmTimer();
 
-    const pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
+    // Defensive: ensure iceServers is always an iterable array
+    const servers = iceServersRef.current;
+    const normalizedServers = Array.isArray(servers) ? servers : FALLBACK_ICE_SERVERS;
+
+    const pc = new RTCPeerConnection({ iceServers: normalizedServers });
 
     // Attach the local microphone/camera. Without this the offer would carry
     // no m-lines at all: ICE would never gather a candidate and the

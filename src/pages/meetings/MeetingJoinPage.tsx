@@ -7,6 +7,7 @@ import { MeetingWaitingRoom } from '../../components/meetings/MeetingWaitingRoom
 import Toaster from '@/components/common/Toaster';
 import { Loader2, AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import type { IceServersInput } from '../../hooks/usePeerConnections';
 
 export default function MeetingJoinPage() {
   const navigate = useNavigate();
@@ -17,7 +18,7 @@ export default function MeetingJoinPage() {
   const [step, setStep] = useState<'validate' | 'prejoin' | 'waiting' | 'room'>('validate');
   const [meeting, setMeeting] = useState<any>(null);
   const [participantData, setParticipantData] = useState<any>(null);
-  const [iceServers, setIceServers] = useState<any>(null);
+  const [iceServers, setIceServers] = useState<IceServersInput>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // Join failures stay inline on the pre-join screen (preview/name preserved).
@@ -79,7 +80,8 @@ export default function MeetingJoinPage() {
 
       setParticipantData(response.data.participant);
       setParticipantToken(response.data.participant.participantToken);
-      setIceServers(response.data.iceServers);
+      // Extract only the iceServers array from the backend response object
+      setIceServers(response.data.iceServers?.iceServers || [{ urls: ['stun:stun.l.google.com:19302'] }]);
       setWaitingRoom(response.data.waitingRoom);
       setMediaPrefs({
         micEnabled: guestData.micEnabled !== false,
